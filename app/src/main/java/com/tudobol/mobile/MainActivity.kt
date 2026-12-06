@@ -21,7 +21,7 @@ class MainActivity: Activity() {
  val root=LinearLayout(this).apply { orientation=1; setPadding(24,64,24,24); setBackgroundColor(Color.rgb(17,22,17)) }
  fun label(s:String,size:Float)=TextView(this).apply { text=s; textSize=size; setTextColor(Color.WHITE) }
  root.addView(label("TUDOBOL",32f).apply { setTextColor(lime) })
- root.addView(label("EXTRACTOR • 0.1 ALPHA",16f))
+ root.addView(label("EXTRACTOR • "+packageManager.getPackageInfo(packageName,0).versionName,16f))
  input=EditText(this).apply { hint="Link do Instagram ou X"; setSingleLine(false); setTextColor(Color.WHITE) };root.addView(input)
  status=label("Compartilhe uma publicação para começar.",15f)
  fun button(s:String,action:()->Unit){root.addView(Button(this).apply {text=s;setBackgroundColor(lime);setTextColor(Color.BLACK);setOnClickListener{action()}},LinearLayout.LayoutParams(-1,-2).apply{topMargin=12})}
@@ -30,7 +30,9 @@ class MainActivity: Activity() {
  preview=VideoView(this);root.addView(preview,LinearLayout.LayoutParams(-1,0,1f))
  button("BAIXAR NA GALERIA"){save()}
  button("COMPARTILHAR VÍDEO"){val u=media;if(u==null||u.scheme!="content")status.text="Baixe o vídeo primeiro.";else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,u);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Compartilhar"))}
- setContentView(root);receive(intent)
+ val updater=Updater(this)
+ button("VERIFICAR ATUALIZAÇÕES"){updater.check(true)}
+ setContentView(root);receive(intent);updater.check()
  }
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
  private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());extract()}
