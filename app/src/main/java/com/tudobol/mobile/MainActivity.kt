@@ -40,6 +40,7 @@ class MainActivity: Activity() {
  add(source,input,14)
  button(source,"Colar link"){val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;input.setText(clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())}
  button(source,"Extrair vídeo",true){extract()}
+ button(source,"Extração assistida"){assisted()}
  status=label("Compartilhe uma publicação para começar.",14f,muted);add(source,status,12)
  val output=card();add(root,output,14)
  add(output,label("Prévia do vídeo",19f,Color.WHITE,true),0)
@@ -58,7 +59,36 @@ class MainActivity: Activity() {
  private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};status.text="Consultando publicação…";media=null;preview.stopPlayback()
  Thread{try{val c=URL(link).openConnection() as HttpURLConnection;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0");val type=c.contentType.orEmpty();val code=c.responseCode;if(code !in 200..299)error("HTTP "+code)
  val found=if(type.startsWith("video/"))c.url.toString() else {val html=c.inputStream.bufferedReader().use{it.readText()};findVideo(html) ?: error(if(html.contains("login",true)) "Instagram não disponibilizou o vídeo nesta resposta. Tente compartilhar o arquivo de vídeo diretamente." else "Nenhum endereço de vídeo público encontrado (HTTP "+code+").")};c.disconnect();require(found.startsWith("https://"));runOnUiThread{show(Uri.parse(found))}
- }catch(e:Exception){runOnUiThread{status.text="Extração falhou: "+e.message}}}.start()}
+ }catch(e:Exception){runOnUiThread{status.text="Extração direta falhou: "+e.message;android.app.AlertDialog.Builder(this).setTitle("Extração assistida").setMessage("Abrir a publicação no navegador interno?").setPositiveButton("Abrir"){_,_->assisted()}.setNegativeButton("Cancelar",null).show()}}}.start()}
+ private fun assisted(){
+ val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: return
+ val uri=Uri.parse(link);val host=uri.host.orEmpty().lowercase()
+ if(host!="instagram.com"&&!host.endsWith(".instagram.com")&&host!="x.com"&&host!="twitter.com"&&host!="www.x.com"&&host!="www.twitter.com"){status.text="Modo assistido disponível para Instagram e X.";return}
+ val web=android.webkit.WebView(this)
+ val layout=LinearLayout(this).apply{orientation=1;setBackgroundColor(Color.rgb(17,20,17))}
+ val note=TextView(this).apply{text="Reproduza a publicação. Aguardando vídeo disponível…";setTextColor(Color.WHITE);setPadding(dp(12),dp(12),dp(12),dp(12))}
+ layout.addView(note)
+ layout.addView(web,LinearLayout.LayoutParams(-1,0,1f))
+ val use=Button(this).apply{text="Usar vídeo encontrado";isEnabled=false}
+ layout.addView(use)
+ val dialog=android.app.Dialog(this);dialog.setContentView(layout);dialog.window?.setLayout(-1,-1)
+ var candidate:String?=null
+ fun offer(url:String){runOnUiThread{if(dialog.isShowing){candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
+ web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
+ android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+ web.webViewClient=object:android.webkit.WebViewClient(){
+ override fun shouldInterceptRequest(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):android.webkit.WebResourceResponse?{
+ val u=request?.url
+ if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&request.requestHeaders.keys.none{it.equals("Range",true)})offer(u.toString())
+ return null
+ }
+ }
+ val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>v.currentSrc||v.src).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else note.text="Nenhum vídeo direto encontrado. Reproduza o Reel e tente novamente."}}}
+ layout.addView(scan)
+ use.setOnClickListener{val u=candidate;if(u!=null){dialog.dismiss();show(Uri.parse(u))}}
+ dialog.setOnDismissListener{android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
+ dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(link)
+ }
  private fun findVideo(html:String):String? {
  val meta=Regex("""<meta\b[^>]*>""",RegexOption.IGNORE_CASE)
  val attr=Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""")
