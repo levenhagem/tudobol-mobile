@@ -35,7 +35,7 @@ jobs:
             exit 1
           else
             set -euo pipefail
-            printf '%s' "$KEY_BASE64" | base64 -d > "$RUNNER_TEMP/tudobol.jks"
+            python3 -c 'import os,base64,re,pathlib; s=re.sub(r"\s+","",os.environ["KEY_BASE64"]).strip("\ufeff"); pathlib.Path(os.environ["RUNNER_TEMP"],"tudobol.jks").write_bytes(base64.b64decode(s,validate=True))'
             keytool -list -keystore "$RUNNER_TEMP/tudobol.jks" -storepass:env KEY_PASSWORD -alias tudobol >/dev/null
             echo "TUDOBOL_KEYSTORE=$RUNNER_TEMP/tudobol.jks" >> "$GITHUB_ENV"
             echo "TUDOBOL_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
