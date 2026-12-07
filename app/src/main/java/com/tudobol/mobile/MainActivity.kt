@@ -78,6 +78,16 @@ class MainActivity: Activity() {
  web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
  android.webkit.CookieManager.getInstance().setAcceptCookie(true)
  web.webViewClient=object:android.webkit.WebViewClient(){
+ override fun shouldOverrideUrlLoading(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):Boolean{
+ val target=request?.url?:return false
+ if(target.scheme=="http"||target.scheme=="https")return false
+ if(target.scheme=="intent"||target.scheme=="instagram"){
+ note.text="Redirecionamento ao aplicativo Instagram bloqueado. Tente reproduzir na página ou procurar vídeo."
+ return true
+ }
+ return true
+ }
+
  override fun shouldInterceptRequest(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):android.webkit.WebResourceResponse?{
  val u=request?.url
  if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&request.requestHeaders.keys.none{it.equals("Range",true)})offer(u.toString())
@@ -88,7 +98,7 @@ class MainActivity: Activity() {
  layout.addView(scan)
  use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();show(Uri.parse(u))}}
  dialog.setOnDismissListener{android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
- dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(link)
+ dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(if(host.endsWith("instagram.com")) uri.buildUpon().clearQuery().fragment(null).build().toString() else link)
  }
  private fun findVideo(html:String):String? {
  val meta=Regex("""<meta\b[^>]*>""",RegexOption.IGNORE_CASE)
