@@ -99,9 +99,33 @@ class MainActivity: Activity() {
  val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>v.currentSrc||v.src).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else note.text="Nenhum vídeo direto encontrado. Reproduza o Reel e tente novamente."}}}
  layout.addView(scan)
  val reload=Button(this).apply{text="Recarregar em modo desktop";setOnClickListener{web.reload()}};layout.addView(reload)
- use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();show(Uri.parse(u))}}
+ use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();prepareMedia(u)}}
  dialog.setOnDismissListener{android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
  dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(if(host.endsWith("instagram.com")) uri.buildUpon().clearQuery().fragment(null).build().toString() else link)
+ }
+ private fun prepareMedia(url:String){
+ status.text="Validando arquivo de vídeo…"
+ val headers=mediaHeaders.toMap()
+ Thread{
+ var file:java.io.File?=null
+ var connection:HttpURLConnection?=null
+ try{
+ val c=URL(url).openConnection() as HttpURLConnection;connection=c
+ c.connectTimeout=15000;c.readTimeout=30000
+ headers.forEach{(k,v)->c.setRequestProperty(k,v)}
+ val code=c.responseCode
+ if(code!=200)error("Servidor retornou HTTP "+code)
+ val mime=c.contentType.orEmpty()
+ if(!mime.startsWith("video/")&&!mime.startsWith("application/octet-stream"))error("Resposta não é vídeo: "+mime)
+ val limit=150L*1024*1024
+ if(c.contentLengthLong>limit)error("Vídeo acima de 150 MB")
+ val target=java.io.File.createTempFile("tudobol_",".mp4",cacheDir);file=target
+ c.inputStream.use{src->target.outputStream().use{dst->val buffer=ByteArray(65536);var total=0L;while(true){val n=src.read(buffer);if(n<0)break;total+=n;if(total>limit)error("Vídeo acima de 150 MB");dst.write(buffer,0,n)}}}
+ val retriever=android.media.MediaMetadataRetriever()
+ try{retriever.setDataSource(target.absolutePath);val duration=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L;if(duration<=0)error("Arquivo incompleto ou segmento de mídia")}finally{retriever.release()}
+ runOnUiThread{mediaHeaders=emptyMap();show(Uri.fromFile(target));status.text="Arquivo validado. Confira a prévia."}
+ }catch(e:Exception){file?.delete();runOnUiThread{status.text="Validação falhou: "+e.message}}finally{connection?.disconnect()}
+ }.start()
  }
  private fun findVideo(html:String):String? {
  val meta=Regex("""<meta\b[^>]*>""",RegexOption.IGNORE_CASE)
@@ -111,5 +135,5 @@ class MainActivity: Activity() {
  for(match in keys.findAll(html)){val u=runCatching{org.json.JSONTokener(match.groupValues[1]).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)return u}
  return null
  }
- private fun save(){val u=media?:run{status.text="Nenhum vídeo disponível.";return};status.text="Salvando…";Thread{var dest:Uri?=null;try{val values=ContentValues().apply{put(MediaStore.Video.Media.DISPLAY_NAME,"Tudobol_"+System.currentTimeMillis()+".mp4");put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Tudobol");put(MediaStore.Video.Media.IS_PENDING,1)};val target=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:error("Galeria indisponível");dest=target;val stream=if(u.scheme=="content")contentResolver.openInputStream(u) else URL(u.toString()).openConnection().apply{connectTimeout=15000;readTimeout=30000;mediaHeaders.forEach{(k,v)->setRequestProperty(k,v)}}.getInputStream();requireNotNull(stream).use{src->requireNotNull(contentResolver.openOutputStream(target)).use{src.copyTo(it)}};contentResolver.update(target,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null);runOnUiThread{media=target;status.text="Salvo na galeria."}}catch(e:Exception){dest?.let{contentResolver.delete(it,null,null)};runOnUiThread{status.text="Erro ao salvar: "+e.message}}}.start()}
+ private fun save(){val u=media?:run{status.text="Nenhum vídeo disponível.";return};status.text="Salvando…";Thread{var dest:Uri?=null;try{val values=ContentValues().apply{put(MediaStore.Video.Media.DISPLAY_NAME,"Tudobol_"+System.currentTimeMillis()+".mp4");put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Tudobol");put(MediaStore.Video.Media.IS_PENDING,1)};val target=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:error("Galeria indisponível");dest=target;val stream=if(u.scheme=="content"||u.scheme=="file")contentResolver.openInputStream(u) else URL(u.toString()).openConnection().apply{connectTimeout=15000;readTimeout=30000;mediaHeaders.forEach{(k,v)->setRequestProperty(k,v)}}.getInputStream();requireNotNull(stream).use{src->requireNotNull(contentResolver.openOutputStream(target)).use{src.copyTo(it)}};contentResolver.update(target,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null);runOnUiThread{media=target;status.text="Salvo na galeria."}}catch(e:Exception){dest?.let{contentResolver.delete(it,null,null)};runOnUiThread{status.text="Erro ao salvar: "+e.message}}}.start()}
 }
