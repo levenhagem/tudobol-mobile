@@ -17,22 +17,40 @@ class MainActivity: Activity() {
  private lateinit var preview: VideoView
  private var media: Uri? = null
  private val lime = Color.rgb(198,255,0)
+ private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+ private fun rounded(color:Int,r:Int,stroke:Int=0)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=0)setStroke(dp(1),stroke)}
  override fun onCreate(b: Bundle?) { super.onCreate(b)
- val root=LinearLayout(this).apply { orientation=1; setPadding(24,64,24,24); setBackgroundColor(Color.rgb(17,22,17)) }
- fun label(s:String,size:Float)=TextView(this).apply { text=s; textSize=size; setTextColor(Color.WHITE) }
- root.addView(label("TUDOBOL",32f).apply { setTextColor(lime) })
- root.addView(label("EXTRACTOR • "+packageManager.getPackageInfo(packageName,0).versionName,16f))
- input=EditText(this).apply { hint="Link do Instagram ou X"; setSingleLine(false); setTextColor(Color.WHITE) };root.addView(input)
- status=label("Compartilhe uma publicação para começar.",15f)
- fun button(s:String,action:()->Unit){root.addView(Button(this).apply {text=s;setBackgroundColor(lime);setTextColor(Color.BLACK);setOnClickListener{action()}},LinearLayout.LayoutParams(-1,-2).apply{topMargin=12})}
- button("EXTRAIR"){extract()}
- root.addView(status)
- preview=VideoView(this);root.addView(preview,LinearLayout.LayoutParams(-1,0,1f))
- button("BAIXAR NA GALERIA"){save()}
- button("COMPARTILHAR VÍDEO"){val u=media;if(u==null||u.scheme!="content")status.text="Baixe o vídeo primeiro.";else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,u);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Compartilhar"))}
+ val bg=Color.rgb(17,20,17);val panel=Color.rgb(25,30,25);val field=Color.rgb(35,41,35);val border=Color.rgb(53,61,53);val muted=Color.rgb(174,183,172)
+ window.statusBarColor=bg;window.navigationBarColor=bg
+ val scroll=ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true}
+ val root=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(28),dp(18),dp(24))}
+ scroll.addView(root)
+ fun label(s:String,size:Float,color:Int=Color.WHITE,bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);typeface=android.graphics.Typeface.create("sans-serif",if(bold)1 else 0)}
+ fun add(parent:LinearLayout,v:View,margin:Int=8,height:Int=-2){parent.addView(v,LinearLayout.LayoutParams(-1,if(height<0)height else dp(height)).apply{topMargin=dp(margin)})}
+ fun card():LinearLayout=LinearLayout(this).apply{orientation=1;background=rounded(panel,26,border);setPadding(dp(16),dp(16),dp(16),dp(16))}
+ fun button(parent:LinearLayout,s:String,primary:Boolean=false,action:()->Unit){add(parent,Button(this).apply{text=s;isAllCaps=false;textSize=15f;typeface=android.graphics.Typeface.DEFAULT_BOLD;setTextColor(if(primary)Color.BLACK else Color.WHITE);background=rounded(if(primary)lime else field,14,if(primary)0 else border);setPadding(dp(12),0,dp(12),0);setOnClickListener{action()}},10,50)}
+ val brand=label("TUDOBOL",30f,lime,true);add(root,brand,0)
+ add(root,label("MOBILE  /  "+packageManager.getPackageInfo(packageName,0).versionName,12f,muted,true),2)
+ add(root,label("Central de extração",28f,Color.WHITE,true),24)
+ add(root,label("Importe, visualize e salve seus vídeos.",15f,muted),4)
+ val source=card();add(root,source,20)
+ add(source,label("Importar publicação",19f,Color.WHITE,true),0)
+ add(source,label("Instagram, X ou link direto de vídeo",13f,muted),4)
+ input=EditText(this).apply{hint="Cole o link aqui";setHintTextColor(muted);setTextColor(Color.WHITE);textSize=15f;setSingleLine(false);background=rounded(field,14,border);setPadding(dp(14),dp(12),dp(14),dp(12))}
+ add(source,input,14)
+ button(source,"Colar link"){val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;input.setText(clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())}
+ button(source,"Extrair vídeo",true){extract()}
+ status=label("Compartilhe uma publicação para começar.",14f,muted);add(source,status,12)
+ val output=card();add(root,output,14)
+ add(output,label("Prévia do vídeo",19f,Color.WHITE,true),0)
+ val frame=android.widget.FrameLayout(this).apply{background=rounded(Color.BLACK,18);clipToOutline=true}
+ preview=VideoView(this);frame.addView(preview,android.widget.FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));add(output,frame,12,240)
+ button(output,"Baixar na galeria",true){save()}
+ button(output,"Compartilhar vídeo"){val u=media;if(u==null||u.scheme!="content")status.text="Baixe o vídeo primeiro.";else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,u);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Compartilhar"))}
  val updater=Updater(this)
- button("VERIFICAR ATUALIZAÇÕES"){updater.check(true)}
- setContentView(root);receive(intent);updater.check()
+ val settings=card();add(root,settings,14);add(settings,label("Aplicativo",19f,Color.WHITE,true),0)
+ button(settings,"Verificar atualizações"){updater.check(true)}
+ setContentView(scroll);receive(intent);updater.check()
  }
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
  private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());extract()}
