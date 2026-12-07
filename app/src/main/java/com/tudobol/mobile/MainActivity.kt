@@ -16,6 +16,7 @@ class MainActivity: Activity() {
  private lateinit var status: TextView
  private lateinit var preview: VideoView
  private var media: Uri? = null
+ private var mediaHeaders: Map<String,String> = emptyMap()
  private val lime = Color.rgb(198,255,0)
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
  private fun rounded(color:Int,r:Int,stroke:Int=0)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=0)setStroke(dp(1),stroke)}
@@ -54,9 +55,9 @@ class MainActivity: Activity() {
  setContentView(scroll);receive(intent);updater.check()
  }
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
- private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());extract()}
- private fun show(u:Uri){media=u;preview.setVideoURI(u);preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
- private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};status.text="Consultando publicação…";media=null;preview.stopPlayback()
+ private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());extract()}
+ private fun show(u:Uri){media=u;preview.setVideoURI(u,mediaHeaders);preview.setOnErrorListener{_,what,extra->status.text="Falha na reprodução (código "+what+"/"+extra+"). O endereço pode estar expirado ou conter apenas uma faixa.";true};preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
+ private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
  Thread{try{val c=URL(link).openConnection() as HttpURLConnection;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0");val type=c.contentType.orEmpty();val code=c.responseCode;if(code !in 200..299)error("HTTP "+code)
  val found=if(type.startsWith("video/"))c.url.toString() else {val html=c.inputStream.bufferedReader().use{it.readText()};findVideo(html) ?: error(if(html.contains("login",true)) "Instagram não disponibilizou o vídeo nesta resposta. Tente compartilhar o arquivo de vídeo diretamente." else "Nenhum endereço de vídeo público encontrado (HTTP "+code+").")};c.disconnect();require(found.startsWith("https://"));runOnUiThread{show(Uri.parse(found))}
  }catch(e:Exception){runOnUiThread{status.text="Extração direta falhou: "+e.message;android.app.AlertDialog.Builder(this).setTitle("Extração assistida").setMessage("Abrir a publicação no navegador interno?").setPositiveButton("Abrir"){_,_->assisted()}.setNegativeButton("Cancelar",null).show()}}}.start()}
@@ -85,7 +86,7 @@ class MainActivity: Activity() {
  }
  val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>v.currentSrc||v.src).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else note.text="Nenhum vídeo direto encontrado. Reproduza o Reel e tente novamente."}}}
  layout.addView(scan)
- use.setOnClickListener{val u=candidate;if(u!=null){dialog.dismiss();show(Uri.parse(u))}}
+ use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();show(Uri.parse(u))}}
  dialog.setOnDismissListener{android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
  dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(link)
  }
@@ -97,5 +98,5 @@ class MainActivity: Activity() {
  for(match in keys.findAll(html)){val u=runCatching{org.json.JSONTokener(match.groupValues[1]).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)return u}
  return null
  }
- private fun save(){val u=media?:run{status.text="Nenhum vídeo disponível.";return};status.text="Salvando…";Thread{var dest:Uri?=null;try{val values=ContentValues().apply{put(MediaStore.Video.Media.DISPLAY_NAME,"Tudobol_"+System.currentTimeMillis()+".mp4");put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Tudobol");put(MediaStore.Video.Media.IS_PENDING,1)};val target=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:error("Galeria indisponível");dest=target;val stream=if(u.scheme=="content")contentResolver.openInputStream(u) else URL(u.toString()).openStream();requireNotNull(stream).use{src->requireNotNull(contentResolver.openOutputStream(target)).use{src.copyTo(it)}};contentResolver.update(target,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null);runOnUiThread{media=target;status.text="Salvo na galeria."}}catch(e:Exception){dest?.let{contentResolver.delete(it,null,null)};runOnUiThread{status.text="Erro ao salvar: "+e.message}}}.start()}
+ private fun save(){val u=media?:run{status.text="Nenhum vídeo disponível.";return};status.text="Salvando…";Thread{var dest:Uri?=null;try{val values=ContentValues().apply{put(MediaStore.Video.Media.DISPLAY_NAME,"Tudobol_"+System.currentTimeMillis()+".mp4");put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Tudobol");put(MediaStore.Video.Media.IS_PENDING,1)};val target=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:error("Galeria indisponível");dest=target;val stream=if(u.scheme=="content")contentResolver.openInputStream(u) else URL(u.toString()).openConnection().apply{connectTimeout=15000;readTimeout=30000;mediaHeaders.forEach{(k,v)->setRequestProperty(k,v)}}.getInputStream();requireNotNull(stream).use{src->requireNotNull(contentResolver.openOutputStream(target)).use{src.copyTo(it)}};contentResolver.update(target,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null);runOnUiThread{media=target;status.text="Salvo na galeria."}}catch(e:Exception){dest?.let{contentResolver.delete(it,null,null)};runOnUiThread{status.text="Erro ao salvar: "+e.message}}}.start()}
 }
