@@ -6,3 +6,5 @@ Android 10+. Recebe links e arquivos de vídeo via compartilhamento. Extração 
 As versões assinadas são publicadas em GitHub Releases e verificadas pelo atualizador interno.
 
 A distribuição oficial exige as duas credenciais de assinatura configuradas em Actions Repository secrets.
+
+A assinatura é validada antes da compilação oficial.
