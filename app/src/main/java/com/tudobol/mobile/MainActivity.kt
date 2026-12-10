@@ -40,7 +40,8 @@ class MainActivity: Activity() {
  input=EditText(this).apply{hint="Cole o link aqui";setHintTextColor(muted);setTextColor(Color.WHITE);textSize=15f;setSingleLine(false);background=rounded(field,14,border);setPadding(dp(14),dp(12),dp(14),dp(12))}
  add(source,input,14)
  button(source,"Colar link"){val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;input.setText(clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())}
- button(source,"Extrair vídeo",true){extract()}
+ button(source,"Enviar tweet ao Tudobol",true){sendTweet()}
+ button(source,"Extrair vídeo"){extract()}
  button(source,"Extração assistida"){assisted()}
  status=label("Compartilhe uma publicação para começar.",14f,muted);add(source,status,12)
  val output=card();add(root,output,14)
@@ -55,7 +56,9 @@ class MainActivity: Activity() {
  setContentView(scroll);receive(intent);updater.check()
  }
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
- private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());extract()}
+ private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());if(tweetLink()!=null)sendTweet() else extract()}
+ private fun tweetLink():String? {val raw=Regex("https://[^\\s]+").find(input.text.toString())?.value?:return null;val u=Uri.parse(raw);if(u.host?.lowercase() !in listOf("x.com","www.x.com","twitter.com","www.twitter.com","mobile.twitter.com"))return null;val id=Regex("/status/(\\d+)").find(u.path.orEmpty())?.groupValues?.get(1)?:return null;return "https://x.com/i/status/"+id}
+ private fun sendTweet(){val link=tweetLink()?:run{status.text="Compartilhe um tweet válido do X.";return};val target=Uri.parse("https://tudobol.vercel.app/memes/").buildUpon().appendQueryParameter("tweet",link).build();startActivity(Intent(Intent.ACTION_VIEW,target));status.text="Tweet encaminhado ao editor Tudobol."}
  private fun show(u:Uri){media=u;preview.setVideoURI(u,mediaHeaders);preview.setOnErrorListener{_,what,extra->status.text="Falha na reprodução (código "+what+"/"+extra+"). O endereço pode estar expirado ou conter apenas uma faixa.";true};preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
  private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
  Thread{try{val c=URL(link).openConnection() as HttpURLConnection;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0");val type=c.contentType.orEmpty();val code=c.responseCode;if(code !in 200..299)error("HTTP "+code)
