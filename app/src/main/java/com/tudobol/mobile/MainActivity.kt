@@ -95,7 +95,7 @@ class MainActivity: Activity() {
 
  override fun shouldInterceptRequest(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):android.webkit.WebResourceResponse?{
  val u=request?.url
- if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&request.requestHeaders.keys.none{it.equals("Range",true)})offer(u.toString())
+ if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&request.requestHeaders.keys.none{it.equals("Range",true)}&&u.queryParameterNames.none{it.lowercase() in setOf("bytestart","byteend","range")})offer(u.toString())
  return null
  }
  }
@@ -124,8 +124,17 @@ class MainActivity: Activity() {
  if(c.contentLengthLong>limit)error("Vídeo acima de 150 MB")
  val target=java.io.File.createTempFile("tudobol_",".mp4",cacheDir);file=target
  c.inputStream.use{src->target.outputStream().use{dst->val buffer=ByteArray(65536);var total=0L;while(true){val n=src.read(buffer);if(n<0)break;total+=n;if(total>limit)error("Vídeo acima de 150 MB");dst.write(buffer,0,n)}}}
- val retriever=android.media.MediaMetadataRetriever()
- try{retriever.setDataSource(target.absolutePath);val duration=retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L;if(duration<=0)error("Arquivo incompleto ou segmento de mídia")}finally{retriever.release()}
+ if(target.length()==0L||(c.contentLengthLong>=0&&target.length()!=c.contentLengthLong))error("Download incompleto")
+ val extractor=android.media.MediaExtractor()
+ try{
+ target.inputStream().use{stream->extractor.setDataSource(stream.fd)}
+ var valid=false
+ for(i in 0 until extractor.trackCount){
+ val format=extractor.getTrackFormat(i)
+ if(format.getString(android.media.MediaFormat.KEY_MIME).orEmpty().startsWith("video/")&&format.containsKey(android.media.MediaFormat.KEY_DURATION)&&format.getLong(android.media.MediaFormat.KEY_DURATION)>0){extractor.selectTrack(i);valid=extractor.sampleTime>=0;break}
+ }
+ if(!valid)error("Sem faixa de vídeo completa")
+ }catch(e:Exception){error("Arquivo sem vídeo reproduzível ("+target.length()+" bytes). Pode ser um segmento do Instagram. Use o download oficial ou importe um MP4 autorizado.")}finally{extractor.release()}
  runOnUiThread{mediaHeaders=emptyMap();show(Uri.fromFile(target));status.text="Arquivo validado. Confira a prévia."}
  }catch(e:Exception){file?.delete();runOnUiThread{status.text="Validação falhou: "+e.message}}finally{connection?.disconnect()}
  }.start()
