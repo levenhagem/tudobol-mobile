@@ -95,11 +95,11 @@ class MainActivity: Activity() {
 
  override fun shouldInterceptRequest(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):android.webkit.WebResourceResponse?{
  val u=request?.url
- if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&request.requestHeaders.keys.none{it.equals("Range",true)}&&u.queryParameterNames.none{it.lowercase() in setOf("bytestart","byteend","range")})offer(u.toString())
+ if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&u.queryParameterNames.none{it.lowercase() in setOf("bytestart","byteend","range")})offer(u.toString())
  return null
  }
  }
- val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>v.currentSrc||v.src).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else note.text="Nenhum vídeo direto encontrado. Reproduza o Reel e tente novamente."}}}
+ val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video,video source,meta[property=\\\"og:video\\\"],meta[property=\\\"og:video:secure_url\\\"]')).map(v=>v.currentSrc||v.src||v.content).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else if(candidate!=null)note.text="Vídeo identificado na rede. Toque em Usar vídeo encontrado." else note.text="Nenhum MP4 direto encontrado. Se o Reel usa streaming segmentado, utilize o download oficial ou importe um arquivo autorizado."}}}
  layout.addView(scan)
  val reload=Button(this).apply{text="Recarregar em modo desktop";setOnClickListener{web.reload()}};layout.addView(reload)
  use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();prepareMedia(u)}}
