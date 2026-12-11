@@ -77,6 +77,10 @@ class MainActivity: Activity() {
  layout.addView(use)
  val dialog=android.app.Dialog(this);dialog.setContentView(layout);dialog.window?.setLayout(-1,-1)
  var candidate:String?=null
+ val mp4Count=java.util.concurrent.atomic.AtomicInteger()
+ val partialCount=java.util.concurrent.atomic.AtomicInteger()
+ val manifestCount=java.util.concurrent.atomic.AtomicInteger()
+ val requestCount=java.util.concurrent.atomic.AtomicInteger()
  fun offer(url:String){runOnUiThread{if(dialog.isShowing){candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
  web.settings.userAgentString="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
  web.settings.useWideViewPort=true;web.settings.loadWithOverviewMode=true;web.settings.mediaPlaybackRequiresUserGesture=true
@@ -95,12 +99,14 @@ class MainActivity: Activity() {
 
  override fun shouldInterceptRequest(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):android.webkit.WebResourceResponse?{
  val u=request?.url
+ if(u!=null){requestCount.incrementAndGet();val p=u.path.orEmpty().lowercase();if(p.endsWith(".mp4")){mp4Count.incrementAndGet();if(u.queryParameterNames.any{it.lowercase() in setOf("bytestart","byteend","range")})partialCount.incrementAndGet()};if(p.endsWith(".mpd")||p.endsWith(".m3u8")||p.endsWith(".m4s"))manifestCount.incrementAndGet()}
  if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&u.queryParameterNames.none{it.lowercase() in setOf("bytestart","byteend","range")})offer(u.toString())
  return null
  }
  }
  val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video,video source,meta[property=\\\"og:video\\\"],meta[property=\\\"og:video:secure_url\\\"]')).map(v=>v.currentSrc||v.src||v.content).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else if(candidate!=null)note.text="Vídeo identificado na rede. Toque em Usar vídeo encontrado." else note.text="Nenhum MP4 direto encontrado. Se o Reel usa streaming segmentado, utilize o download oficial ou importe um arquivo autorizado."}}}
  layout.addView(scan)
+ val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudobol Instagram: requisições="+requestCount.get()+", MP4="+mp4Count.get()+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw;val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
  val reload=Button(this).apply{text="Recarregar em modo desktop";setOnClickListener{web.reload()}};layout.addView(reload)
  use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();prepareMedia(u)}}
  dialog.setOnDismissListener{android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
