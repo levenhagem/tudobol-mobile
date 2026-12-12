@@ -90,7 +90,7 @@ class MainActivity: Activity() {
  if(!done&&dialog.isShowing){
  val obj=runCatching{org.json.JSONObject(org.json.JSONTokener(raw).nextValue() as String)}.getOrNull()
  val title=obj?.optString("title").orEmpty().trim();val body=obj?.optString("text").orEmpty().trim()
- if(title.isNotBlank()&&body.isNotBlank()){done=true;val fragment="title="+Uri.encode(title)+"&text="+Uri.encode(body);val target=Uri.parse("https://desastudio.vercel.app/#"+fragment);dialog.dismiss();startActivity(Intent(Intent.ACTION_VIEW,target))}
+ if(title.isNotBlank()&&body.isNotBlank()){done=true;val fragment="title="+Uri.encode(title)+"&text="+Uri.encode(body);val target=Uri.parse("https://desastudio.vercel.app/#"+fragment);dialog.dismiss();startActivity(Intent(Intent.ACTION_VIEW,target).apply{putExtra(android.provider.Browser.EXTRA_APPLICATION_ID,packageName+".desastudio");putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB,false)})}
  else if(attempt<12)handler.postDelayed({read(attempt+1)},1000) else note.text="Texto não encontrado. Se a página exigir login, entre e toque em Ler texto novamente."
  }}
  }
