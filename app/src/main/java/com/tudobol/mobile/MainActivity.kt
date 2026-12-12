@@ -70,7 +70,38 @@ class MainActivity: Activity() {
  setContentView(scroll);receive(intent);updater.check()
  }
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
- private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};val shared=i.getStringExtra(Intent.EXTRA_TEXT).orEmpty();val reddit=Regex("https://[^\\s]+").findAll(shared).map{it.value}.firstOrNull{val h=Uri.parse(it).host.orEmpty().lowercase();h=="reddit.com"||h.endsWith(".reddit.com")||h=="redd.it"};if(reddit!=null){val target=Uri.parse("https://desastudio.vercel.app/").buildUpon().appendQueryParameter("reddit",reddit).build();startActivity(Intent(Intent.ACTION_VIEW,target));return};input.setText(shared);if(tweetLink()!=null)sendTweet() else extract()}
+ private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};val shared=i.getStringExtra(Intent.EXTRA_TEXT).orEmpty();val reddit=Regex("https://[^\\s]+").findAll(shared).map{it.value}.firstOrNull{val h=Uri.parse(it).host.orEmpty().lowercase();h=="reddit.com"||h.endsWith(".reddit.com")||h=="redd.it"};if(reddit!=null){readReddit(reddit);return};input.setText(shared);if(tweetLink()!=null)sendTweet() else extract()}
+ private fun readReddit(link:String){
+ val web=android.webkit.WebView(this)
+ val dialog=android.app.Dialog(this)
+ val layout=LinearLayout(this).apply{orientation=1}
+ val note=TextView(this).apply{text="Lendo título e relato do Reddit…";setPadding(dp(12),dp(12),dp(12),dp(12))}
+ layout.addView(note);layout.addView(web,LinearLayout.LayoutParams(-1,0,1f))
+ val retry=Button(this).apply{text="Ler texto novamente"};layout.addView(retry)
+ dialog.setContentView(layout)
+ web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
+ var done=false
+ val handler=android.os.Handler(android.os.Looper.getMainLooper())
+ fun read(attempt:Int){
+ if(done||!dialog.isShowing)return
+ val host=Uri.parse(web.url.orEmpty()).host.orEmpty()
+ if(host!="reddit.com"&&!host.endsWith(".reddit.com"))return
+ web.evaluateJavascript("""(function(){const p=document.querySelector('shreddit-post');const t=p?.getAttribute('post-title')||p?.querySelector('h1')?.innerText||document.querySelector('h1')?.innerText;const b=p?.querySelector('[slot="text-body"]')||p?.querySelector('[id$="-post-rtjson-content"]');return JSON.stringify({title:t||'',text:b?.innerText||''})})()"""){raw->
+ if(!done&&dialog.isShowing){
+ val obj=runCatching{org.json.JSONObject(org.json.JSONTokener(raw).nextValue() as String)}.getOrNull()
+ val title=obj?.optString("title").orEmpty().trim();val body=obj?.optString("text").orEmpty().trim()
+ if(title.isNotBlank()&&body.isNotBlank()){done=true;val fragment="title="+Uri.encode(title)+"&text="+Uri.encode(body);val target=Uri.parse("https://desastudio.vercel.app/#"+fragment);dialog.dismiss();startActivity(Intent(Intent.ACTION_VIEW,target))}
+ else if(attempt<12)handler.postDelayed({read(attempt+1)},1000) else note.text="Texto não encontrado. Se a página exigir login, entre e toque em Ler texto novamente."
+ }}
+ }
+ retry.setOnClickListener{read(0)}
+ web.webViewClient=object:android.webkit.WebViewClient(){
+ override fun shouldOverrideUrlLoading(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):Boolean{val u=request?.url?:return true;val h=u.host.orEmpty();return u.scheme!="https"||(h!="reddit.com"&&!h.endsWith(".reddit.com")&&h!="redd.it")}
+ override fun onPageFinished(view:android.webkit.WebView?,url:String?){read(0)}
+ }
+ dialog.setOnDismissListener{done=true;handler.removeCallbacksAndMessages(null);web.stopLoading();web.destroy()}
+ dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(Uri.parse(link).buildUpon().clearQuery().fragment(null).build().toString())
+ }
  private fun tweetLink():String? {val raw=Regex("https://[^\\s]+").find(input.text.toString())?.value?:return null;val u=Uri.parse(raw);if(u.host?.lowercase() !in listOf("x.com","www.x.com","twitter.com","www.twitter.com","mobile.twitter.com"))return null;val id=Regex("/status/(\\d+)").find(u.path.orEmpty())?.groupValues?.get(1)?:return null;return "https://x.com/i/status/"+id}
  private fun sendTweet(){val link=tweetLink()?:run{status.text="Compartilhe um tweet válido do X.";return};val target=Uri.parse(if(project=="TudoPOP")"https://tudopop.vercel.app/" else "https://tudobol.vercel.app/memes/").buildUpon().appendQueryParameter("tweet",link).build();startActivity(Intent(Intent.ACTION_VIEW,target));status.text="Tweet encaminhado ao editor "+project+"."}
  private fun show(u:Uri){media=u;preview.setVideoURI(u,mediaHeaders);preview.setOnErrorListener{_,what,extra->status.text="Falha na reprodução (código "+what+"/"+extra+"). O endereço pode estar expirado ou conter apenas uma faixa.";true};preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
