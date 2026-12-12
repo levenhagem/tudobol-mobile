@@ -12,6 +12,7 @@ import java.net.URL
 import java.net.HttpURLConnection
 
 class MainActivity: Activity() {
+ private var project = "Tudobol"
  private lateinit var input: EditText
  private lateinit var status: TextView
  private lateinit var preview: VideoView
@@ -30,7 +31,10 @@ class MainActivity: Activity() {
  fun add(parent:LinearLayout,v:View,margin:Int=8,height:Int=-2){parent.addView(v,LinearLayout.LayoutParams(-1,if(height<0)height else dp(height)).apply{topMargin=dp(margin)})}
  fun card():LinearLayout=LinearLayout(this).apply{orientation=1;background=rounded(panel,26,border);setPadding(dp(16),dp(16),dp(16),dp(16))}
  fun button(parent:LinearLayout,s:String,primary:Boolean=false,action:()->Unit){add(parent,Button(this).apply{text=s;isAllCaps=false;textSize=15f;typeface=android.graphics.Typeface.DEFAULT_BOLD;setTextColor(if(primary)Color.BLACK else Color.WHITE);background=rounded(if(primary)lime else field,14,if(primary)0 else border);setPadding(dp(12),0,dp(12),0);setOnClickListener{action()}},10,50)}
- val brand=label("TUDOBOL",30f,lime,true);add(root,brand,0)
+ val brand=label("TUDIO",30f,lime,true);add(root,brand,0)
+ val tabs=LinearLayout(this).apply{orientation=0};add(root,tabs,12)
+ val tabButtons=mutableListOf<Button>()
+ for(name in listOf("Tudobol","TudoPOP","Desastudio")){val b=Button(this).apply{text=name;isAllCaps=false;textSize=12f};tabs.addView(b,LinearLayout.LayoutParams(0,dp(48),1f));tabButtons.add(b)}
  add(root,label("MOBILE  /  "+packageManager.getPackageInfo(packageName,0).versionName,12f,muted,true),2)
  add(root,label("Central de extração",28f,Color.WHITE,true),24)
  add(root,label("Importe, visualize e salve seus vídeos.",15f,muted),4)
@@ -40,7 +44,7 @@ class MainActivity: Activity() {
  input=EditText(this).apply{hint="Cole o link aqui";setHintTextColor(muted);setTextColor(Color.WHITE);textSize=15f;setSingleLine(false);background=rounded(field,14,border);setPadding(dp(14),dp(12),dp(14),dp(12))}
  add(source,input,14)
  button(source,"Colar link"){val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;input.setText(clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())}
- button(source,"Enviar tweet ao Tudobol",true){sendTweet()}
+ button(source,"Enviar tweet ao Studio",true){sendTweet()}
  button(source,"Extrair vídeo"){extract()}
  button(source,"Extração assistida"){assisted()}
  status=label("Compartilhe uma publicação para começar.",14f,muted);add(source,status,12)
@@ -50,6 +54,16 @@ class MainActivity: Activity() {
  preview=VideoView(this);frame.addView(preview,android.widget.FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));add(output,frame,12,240)
  button(output,"Baixar na galeria",true){save()}
  button(output,"Compartilhar vídeo"){val u=media;if(u==null||u.scheme!="content")status.text="Baixe o vídeo primeiro.";else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,u);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Compartilhar"))}
+ val reddit=card();add(root,reddit,14)
+ add(reddit,label("Desastudio • Reddit",19f,Color.WHITE,true),0)
+ val redditUrl=EditText(this).apply{hint="Link da publicação";setTextColor(Color.WHITE)};add(reddit,redditUrl)
+ val title=EditText(this).apply{hint="Título do relato";setTextColor(Color.WHITE)};add(reddit,title)
+ val story=EditText(this).apply{hint="Cole o relato completo";setTextColor(Color.WHITE);minLines=5};add(reddit,story)
+ button(reddit,"Abrir publicação no Reddit"){val u=Uri.parse(redditUrl.text.toString());if(u.scheme=="https"&&(u.host=="reddit.com"||u.host.orEmpty().endsWith(".reddit.com")||u.host=="redd.it"))startActivity(Intent(Intent.ACTION_VIEW,u))else Toast.makeText(this,"Link do Reddit inválido",Toast.LENGTH_SHORT).show()}
+ button(reddit,"Copiar relato para o Studio",true){val value=title.text.toString()+"\n\n"+story.text.toString();getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Desastudio",value));Toast.makeText(this,"Relato copiado",Toast.LENGTH_SHORT).show()}
+ reddit.visibility=View.GONE
+ tabButtons.forEachIndexed{i,b->b.setOnClickListener{project=listOf("Tudobol","TudoPOP","Desastudio")[i];val isReddit=i==2;source.visibility=if(isReddit)View.GONE else View.VISIBLE;output.visibility=if(isReddit)View.GONE else View.VISIBLE;reddit.visibility=if(isReddit)View.VISIBLE else View.GONE;brand.setTextColor(if(i==1)Color.rgb(168,85,247) else if(isReddit)Color.WHITE else lime);tabButtons.forEachIndexed{j,t->t.alpha=if(i==j)1f else .55f};if(!isReddit){preview.stopPlayback();media=null;mediaHeaders=emptyMap();input.setText("");status.text="Compartilhe uma publicação para começar."}}}
+ tabButtons.forEachIndexed{i,b->b.alpha=if(i==0)1f else .55f}
  val updater=Updater(this)
  val settings=card();add(root,settings,14);add(settings,label("Aplicativo",19f,Color.WHITE,true),0)
  button(settings,"Verificar atualizações"){updater.check(true)}
@@ -58,7 +72,7 @@ class MainActivity: Activity() {
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
  private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};input.setText(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty());if(tweetLink()!=null)sendTweet() else extract()}
  private fun tweetLink():String? {val raw=Regex("https://[^\\s]+").find(input.text.toString())?.value?:return null;val u=Uri.parse(raw);if(u.host?.lowercase() !in listOf("x.com","www.x.com","twitter.com","www.twitter.com","mobile.twitter.com"))return null;val id=Regex("/status/(\\d+)").find(u.path.orEmpty())?.groupValues?.get(1)?:return null;return "https://x.com/i/status/"+id}
- private fun sendTweet(){val link=tweetLink()?:run{status.text="Compartilhe um tweet válido do X.";return};val target=Uri.parse("https://tudobol.vercel.app/memes/").buildUpon().appendQueryParameter("tweet",link).build();startActivity(Intent(Intent.ACTION_VIEW,target));status.text="Tweet encaminhado ao editor Tudobol."}
+ private fun sendTweet(){val link=tweetLink()?:run{status.text="Compartilhe um tweet válido do X.";return};val target=Uri.parse(if(project=="TudoPOP")"https://tudopop.vercel.app/" else "https://tudobol.vercel.app/memes/").buildUpon().appendQueryParameter("tweet",link).build();startActivity(Intent(Intent.ACTION_VIEW,target));status.text="Tweet encaminhado ao editor "+project+"."}
  private fun show(u:Uri){media=u;preview.setVideoURI(u,mediaHeaders);preview.setOnErrorListener{_,what,extra->status.text="Falha na reprodução (código "+what+"/"+extra+"). O endereço pode estar expirado ou conter apenas uma faixa.";true};preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
  private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
  Thread{try{val c=URL(link).openConnection() as HttpURLConnection;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0");val type=c.contentType.orEmpty();val code=c.responseCode;if(code !in 200..299)error("HTTP "+code)
