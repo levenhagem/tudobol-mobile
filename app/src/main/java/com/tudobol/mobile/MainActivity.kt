@@ -179,7 +179,7 @@ class MainActivity: Activity() {
  }
  }
  val report42=java.util.concurrent.CopyOnWriteArrayList<String>()
- val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudio "+packageManager.getPackageInfo(packageName,0).versionName+" | "+report42.joinToString(" | ")+" | requisições="+requestCount.get()+", MP4="+mp4Count.get()+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw+", intervalos="+rangeReport();val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
+ val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudio "+packageManager.getPackageInfo(packageName,0).versionName+" | "+report42.joinToString(" | ")+" | requisições="+requestCount.get()+", MP4="+mp4Count.get()+", endereços de mídia="+sources.size+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw+", intervalos="+rangeReport();val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
  val reload=Button(this).apply{text="Recarregar publicação";setOnClickListener{if(!working.get()){sources.clear();candidate=null;web.reload()}}};layout.addView(reload)
  use.setOnClickListener{
   if(!working.compareAndSet(false,true))return@setOnClickListener
@@ -252,7 +252,11 @@ class MainActivity: Activity() {
  });
  let parts=0;
  try{parts=window.tudioParts?.(v)||0}catch{}
- return {urls:[...urls],duration:v?.duration||0,login,visible:!!v,parts};
+ const local=!v?.mediaKeys&&source?.startsWith("blob:"+location.origin+"/");
+ const mode=local?(window.tudioMode?.(source)||"local"):"rede";
+ return {urls:[...urls],duration:v?.duration||0,login,visible:!!v,parts,mode,
+  localUrl:local&&mode==="local"&&!parts?source:"",
+  buffered:v?.buffered.length?v.buffered.end(v.buffered.length-1):0};
 })()
 """){raw->
    if(!alive.get())return@evaluateJavascript
@@ -264,7 +268,13 @@ class MainActivity: Activity() {
    val visible=player?.optBoolean("visible")==true
    val observed=if(login && !visible)emptyList() else listOfNotNull(candidate)+sources.keys.toList().asReversed()
    val count=(player?.optInt("parts",0)?:0).coerceIn(0,4)
-   val pieces=(0 until count).map{"buffer:"+it}
+   val mode=player?.optString("mode").orEmpty()
+   val buffered=player?.optDouble("buffered",0.0)?:0.0
+   val localBlob=player?.optString("localUrl").orEmpty()
+   val origin=Uri.parse(web.url.orEmpty())
+   val pieces=(0 until count).map{"buffer:"+it}+listOfNotNull(localBlob.takeIf{
+    it.startsWith("blob:https://"+origin.host+"/") && it.length<512
+   })
    val choices=pieces+(found+observed).mapNotNull{url->
     val u=Uri.parse(url)
     if(!trustedMedia(u))return@mapNotNull null
@@ -275,10 +285,10 @@ class MainActivity: Activity() {
     }else url
    }.distinct().sortedByDescending{it.contains(".m4a",true)||it.contains("mime_type=audio",true)}.take(16)
    report42.clear()
-   report42.add("player="+duration/1000+"ms, blocos="+count+", opções="+choices.size+", login="+login)
+   report42.add("fonte="+mode+", carregado="+(buffered*1000).toLong()+"ms, player="+duration/1000+"ms, blocos="+count+", opções="+choices.size+", login="+login)
    if(choices.isEmpty()){
     working.set(false);use.isEnabled=true
-    note.text=if(login)"A plataforma pede login. Entre pela página oficial ou escolha o arquivo na galeria." else "Nenhuma mídia disponível. Abra o post individual e tente novamente no mudo."
+    note.text=if(mode=="stream")"O vídeo ainda está em partes. Deixe carregar até o fim e toque em Detectar novamente." else if(login)"A plataforma pede login. Entre pela página oficial ou escolha o arquivo na galeria." else "Nenhuma mídia disponível. Abra o post individual e tente novamente no mudo."
     return@evaluateJavascript
    }
    val userAgent=web.settings.userAgentString
@@ -302,7 +312,7 @@ class MainActivity: Activity() {
       val target=File.createTempFile("tudio_import_",".mp4",cacheDir)
       temp.add(target)
       val track=try{
-       if(url.startsWith("buffer:")){
+       if(url.startsWith("buffer:") || url.startsWith("blob:")){
         check(readInPlayer(web,url,target,alive))
        }else if(from.contains("tiktok.com")){
         if(!readInPlayer(web,url,target,alive))downloadTrack(url,target,headers){alive.get()}
@@ -352,6 +362,7 @@ class MainActivity: Activity() {
      val result=keep
      if(result==null)error(when{
       login->"A plataforma pede login. Entre na página oficial ou importe pela galeria."
+      mode=="stream" && buffered+0.25<duration/1000000.0->"Carregamento parcial. Deixe o vídeo chegar ao fim e toque em Detectar novamente."
       denied->"A plataforma recusou o acesso (403). Reabra o post no Tudio ou escolha o vídeo salvo na galeria."
       else->"Não encontrei o vídeo completo. Tente novamente com o post aberto ou importe pela galeria."
      })
@@ -376,11 +387,20 @@ class MainActivity: Activity() {
  if(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)){
   androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web,"""(()=>{
  if(window!==top||!window.MediaSource||!window.SourceBuffer||window.tudioParts)return;
+ const files=new Map();
+ let held=0;
  const refs=new Map(),saved=new WeakMap(),fifo=[];
  let used=0;
  const create=URL.createObjectURL,append=SourceBuffer.prototype.appendBuffer;
  URL.createObjectURL=function(obj){
   const url=create.apply(this,arguments);
+  if(obj instanceof Blob && obj.size>0 && obj.size<=50331648 && (!obj.type||/^(video[/]|application[/]octet-stream)/i.test(obj.type))){
+   files.set(url,obj);held+=obj.size;
+   while(held>50331648||files.size>6){
+    const oldest=files.keys().next().value;
+    held-=files.get(oldest).size;files.delete(oldest)
+   }
+  }
   if(obj instanceof MediaSource){
    refs.set(url,obj);
    if(refs.size>20)refs.delete(refs.keys().next().value);
@@ -406,10 +426,14 @@ class MainActivity: Activity() {
   }catch{}
   return result
  };
+ window.tudioMode=src=>files.has(src)?"arquivo":refs.has(src)?"stream":"local";
  window.tudioParts=v=>{
   window.tudioSnapshot=[];
   if(!v||v.mediaKeys||!Number.isFinite(v.duration)||!v.duration)return 0;
-  const media=refs.get(v.currentSrc||v.src);
+  const src=v.currentSrc||v.src;
+  const file=files.get(src);
+  if(file){window.tudioSnapshot.push(file);return 1}
+  const media=refs.get(src);
   if(!media)return 0;
   for(const buf of Array.from(media.sourceBuffers)){
    const t=saved.get(buf),r=buf.buffered;
@@ -575,6 +599,16 @@ class MainActivity: Activity() {
    js("""(()=>{
     const o=window.$id={state:0};
     const resource=${org.json.JSONObject.quote(url)};
+    if(resource.startsWith("blob:")){
+     if(!resource.startsWith("blob:"+location.origin+"/")){o.state=-1;return}
+     fetch(resource).then(async response=>{
+      if(!response.ok)throw Error();
+      const blob=await response.blob();
+      if(!blob.size||blob.size>157286400)throw Error();
+      o.data=new Uint8Array(await blob.arrayBuffer());o.state=o.data.length
+     }).catch(()=>o.state=-1);
+     return
+    }
     if(resource.startsWith("buffer:")){
      const blob=window.tudioSnapshot?.[Number(resource.slice(7))];
      if(!(blob instanceof Blob)||!blob.size||blob.size>50331648){o.state=-1;return}
