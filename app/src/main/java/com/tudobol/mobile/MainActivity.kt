@@ -695,8 +695,8 @@ class MainActivity: Activity() {
   val path=base+"tudio-local-"+java.util.UUID.randomUUID()
   val dialog=android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar)
   val box=LinearLayout(this).apply{orientation=1}
-  val back=Button(this).apply{text="Voltar à prévia";setOnClickListener{dialog.dismiss()}}
   val web=android.webkit.WebView(this)
+  val back=Button(this).apply{text="Voltar";setOnClickListener{if(web.canGoBack())web.goBack() else dialog.dismiss()}}
   box.addView(back);box.addView(web,LinearLayout.LayoutParams(-1,0,1f))
   dialog.setContentView(box)
   web.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false}
@@ -704,7 +704,7 @@ class MainActivity: Activity() {
   web.webViewClient=object:android.webkit.WebViewClient(){
    override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
     val u=request.url
-    if(u.toString()==page)return false
+    if(u.scheme=="https" && u.host=="cortalizando-memes.vercel.app" && (u.port==-1 || u.port==443))return false
     if(request.isForMainFrame && u.scheme=="https" && request.hasGesture())runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}
     return true
    }
