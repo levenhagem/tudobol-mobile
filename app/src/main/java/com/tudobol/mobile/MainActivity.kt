@@ -40,7 +40,7 @@ class MainActivity: Activity() {
  add(root,label("Importe, visualize e salve seus vídeos.",15f,muted),4)
  val source=card();add(root,source,20)
  add(source,label("Importar publicação",19f,Color.WHITE,true),0)
- add(source,label("Instagram, X ou link direto de vídeo",13f,muted),4)
+ add(source,label("TikTok, Instagram, X ou link direto de vídeo",13f,muted),4)
  input=EditText(this).apply{hint="Cole o link aqui";setHintTextColor(muted);setTextColor(Color.WHITE);textSize=15f;setSingleLine(false);background=rounded(field,14,border);setPadding(dp(14),dp(12),dp(14),dp(12))}
  add(source,input,14)
  button(source,"Colar link"){val clip=getSystemService(android.content.ClipboardManager::class.java).primaryClip;input.setText(clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())}
@@ -52,7 +52,13 @@ class MainActivity: Activity() {
  add(output,label("Prévia do vídeo",19f,Color.WHITE,true),0)
  val frame=android.widget.FrameLayout(this).apply{background=rounded(Color.BLACK,18);clipToOutline=true}
  preview=VideoView(this);frame.addView(preview,android.widget.FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));add(output,frame,12,240)
- button(output,"Baixar na galeria",true){save()}
+ val destinations=Spinner(this)
+ destinations.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Cortalizando · Novelas","Memes"))
+ destination=destinations
+ add(output,destinations,12,48)
+ button(output,"Enviar ao editor",true){openEditor()}
+ button(source,"Escolher vídeo da galeria"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="video/*"},734)}
+ button(output,"Baixar na galeria"){save()}
  button(output,"Compartilhar vídeo"){val u=media;if(u==null||u.scheme!="content")status.text="Baixe o vídeo primeiro.";else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,u);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Compartilhar"))}
  val reddit=card();add(root,reddit,14)
  add(reddit,label("Desastudio • Reddit",19f,Color.WHITE,true),0)
@@ -70,7 +76,7 @@ class MainActivity: Activity() {
  setContentView(scroll);receive(intent);updater.check()
  }
  override fun onNewIntent(i:Intent){super.onNewIntent(i);setIntent(i);receive(i)}
- private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){mediaHeaders=emptyMap();show(u);return};val shared=i.getStringExtra(Intent.EXTRA_TEXT).orEmpty();val reddit=Regex("https://[^\\s]+").findAll(shared).map{it.value}.firstOrNull{val h=Uri.parse(it).host.orEmpty().lowercase();h=="reddit.com"||h.endsWith(".reddit.com")||h=="redd.it"};if(reddit!=null){readReddit(reddit);return};input.setText(shared);if(tweetLink()!=null)sendTweet() else extract()}
+ private fun receive(i:Intent){if(i.action!=Intent.ACTION_SEND)return;val u=i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM);if(u!=null&&i.type?.startsWith("video/")==true){if(u.scheme=="content"){input.setText("");mediaHeaders=emptyMap();show(u)};return};val shared=i.getStringExtra(Intent.EXTRA_TEXT).orEmpty();val reddit=Regex("https://[^\\s]+").findAll(shared).map{it.value}.firstOrNull{val h=Uri.parse(it).host.orEmpty().lowercase();h=="reddit.com"||h.endsWith(".reddit.com")||h=="redd.it"};if(reddit!=null){readReddit(reddit);return};input.setText(shared);if(tweetLink()!=null)sendTweet() else extract()}
  private fun readReddit(link:String){
  val web=android.webkit.WebView(this)
  val dialog=android.app.Dialog(this)
@@ -105,14 +111,15 @@ class MainActivity: Activity() {
  private fun tweetLink():String? {val raw=Regex("https://[^\\s]+").find(input.text.toString())?.value?:return null;val u=Uri.parse(raw);if(u.host?.lowercase() !in listOf("x.com","www.x.com","twitter.com","www.twitter.com","mobile.twitter.com"))return null;val id=Regex("/status/(\\d+)").find(u.path.orEmpty())?.groupValues?.get(1)?:return null;return "https://x.com/i/status/"+id}
  private fun sendTweet(){val link=tweetLink()?:run{status.text="Compartilhe um tweet válido do X.";return};val target=Uri.parse(if(project=="TudoPOP")"https://tudopop.vercel.app/" else "https://tudobol.vercel.app/memes/").buildUpon().appendQueryParameter("tweet",link).build();startActivity(Intent(Intent.ACTION_VIEW,target));status.text="Tweet encaminhado ao editor "+project+"."}
  private fun show(u:Uri){media=u;preview.setVideoURI(u,mediaHeaders);preview.setOnErrorListener{_,what,extra->status.text="Falha na reprodução (código "+what+"/"+extra+"). O endereço pode estar expirado ou conter apenas uma faixa.";true};preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
- private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
+ private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};chooseDestination(link);status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
  Thread{try{val c=URL(link).openConnection() as HttpURLConnection;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0");val type=c.contentType.orEmpty();val code=c.responseCode;if(code !in 200..299)error("HTTP "+code)
- val found=if(type.startsWith("video/"))c.url.toString() else {val html=c.inputStream.bufferedReader().use{it.readText()};findVideo(html) ?: error(if(html.contains("login",true)) "Instagram não disponibilizou o vídeo nesta resposta. Tente compartilhar o arquivo de vídeo diretamente." else "Nenhum endereço de vídeo público encontrado (HTTP "+code+").")};c.disconnect();require(found.startsWith("https://"));runOnUiThread{show(Uri.parse(found))}
+ val found=if(type.startsWith("video/"))c.url.toString() else {val html=c.inputStream.bufferedReader().use{it.readText()};findVideo(html) ?: error(if(html.contains("login",true)) "Instagram não disponibilizou o vídeo nesta resposta. Tente compartilhar o arquivo de vídeo diretamente." else "Nenhum endereço de vídeo público encontrado (HTTP "+code+").")};c.disconnect();require(found.startsWith("https://"));runOnUiThread{mediaHeaders=mapOf("Referer" to link,"User-Agent" to "Mozilla/5.0");prepareMedia(found)}
  }catch(e:Exception){runOnUiThread{status.text="Extração direta falhou: "+e.message;android.app.AlertDialog.Builder(this).setTitle("Extração assistida").setMessage("Abrir a publicação no navegador interno?").setPositiveButton("Abrir"){_,_->assisted()}.setNegativeButton("Cancelar",null).show()}}}.start()}
  private fun assisted(){
  val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: return
  val uri=Uri.parse(link);val host=uri.host.orEmpty().lowercase()
- if(host!="instagram.com"&&!host.endsWith(".instagram.com")&&host!="x.com"&&host!="twitter.com"&&host!="www.x.com"&&host!="www.twitter.com"){status.text="Modo assistido disponível para Instagram e X.";return}
+ chooseDestination(link)
+ if(host!="tiktok.com"&&!host.endsWith(".tiktok.com")&&host!="instagram.com"&&!host.endsWith(".instagram.com")&&host!="x.com"&&host!="twitter.com"&&host!="www.x.com"&&host!="www.twitter.com"){status.text="Modo assistido disponível para TikTok, Instagram e X.";return}
  val web=android.webkit.WebView(this)
  val layout=LinearLayout(this).apply{orientation=1;setBackgroundColor(Color.rgb(17,20,17))}
  val note=TextView(this).apply{text="Reproduza a publicação. Aguardando vídeo disponível…";setTextColor(Color.WHITE);setPadding(dp(12),dp(12),dp(12),dp(12))}
@@ -129,7 +136,7 @@ class MainActivity: Activity() {
  val ranges=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.ConcurrentSkipListSet<String>>()
  fun rangeReport():String=ranges.entries.sortedBy{it.key}.mapIndexed{i,e->"Faixa "+(i+1)+": "+e.value.take(40).joinToString(",")}.joinToString(" | ")
 
- fun offer(url:String){runOnUiThread{if(dialog.isShowing){candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
+ fun offer(url:String){runOnUiThread{if(dialog.isShowing){if(candidate==null)candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
  web.settings.userAgentString="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
  web.settings.useWideViewPort=true;web.settings.loadWithOverviewMode=true;web.settings.mediaPlaybackRequiresUserGesture=true
  web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
@@ -148,11 +155,20 @@ class MainActivity: Activity() {
  override fun shouldInterceptRequest(view:android.webkit.WebView?,request:android.webkit.WebResourceRequest?):android.webkit.WebResourceResponse?{
  val u=request?.url
  if(u!=null){requestCount.incrementAndGet();val p=u.path.orEmpty().lowercase();if(p.endsWith(".mp4")){mp4Count.incrementAndGet();val start=u.getQueryParameter("bytestart");val end=u.getQueryParameter("byteend");if(start?.toLongOrNull()!=null&&end?.toLongOrNull()!=null){val key=u.host.orEmpty()+u.path.orEmpty();if(ranges.size<32||ranges.containsKey(key)){val set=ranges.computeIfAbsent(key){java.util.concurrent.ConcurrentSkipListSet<String>()};if(set.size<100)set.add(start+"-"+end)}};if(u.queryParameterNames.any{it.lowercase() in setOf("bytestart","byteend","range")})partialCount.incrementAndGet()};if(p.endsWith(".mpd")||p.endsWith(".m3u8")||p.endsWith(".m4s"))manifestCount.incrementAndGet()}
- if(u!=null&&u.scheme=="https"&&u.path.orEmpty().endsWith(".mp4",true)&&request.method=="GET"&&u.queryParameterNames.none{it.lowercase() in setOf("bytestart","byteend","range")})offer(u.toString())
+ if(u!=null && u.scheme=="https" && request.method=="GET"){
+ val h=u.host.orEmpty().lowercase()
+ val path=u.path.orEmpty()
+ val ig=h.endsWith(".cdninstagram.com")||h.endsWith(".fbcdn.net")
+ val tt=listOf("tiktok.com","tiktokcdn.com","tiktokcdn-us.com","tiktokv.com","tiktokv.us","byteoversea.com").any{h==it||h.endsWith("."+it)}
+ if((ig || tt || h=="video.twimg.com") && (path.endsWith(".mp4",true)||tt&&(path.contains("/video/tos")||path.contains("/aweme/v1/play")||u.getQueryParameter("mime_type")?.startsWith("video")==true))){
+ val parts=u.encodedQuery?.split("&")?.filterNot{it.substringBefore("=").lowercase() in setOf("bytestart","byteend","range")}
+ offer(if(ig)u.buildUpon().encodedQuery(parts?.joinToString("&")?.ifEmpty{null}).build().toString() else u.toString())
+ }
+ }
  return null
  }
  }
- val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video,video source,meta[property=\\\"og:video\\\"],meta[property=\\\"og:video:secure_url\\\"]')).map(v=>v.currentSrc||v.src||v.content).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)offer(u) else if(candidate!=null)note.text="Vídeo identificado na rede. Toque em Usar vídeo encontrado." else note.text="Nenhum MP4 direto encontrado. Se o Reel usa streaming segmentado, utilize o download oficial ou importe um arquivo autorizado."}}}
+ val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video,video source,meta[property=\\\"og:video\\\"],meta[property=\\\"og:video:secure_url\\\"]')).map(v=>v.currentSrc||v.src||v.content).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true){candidate=u;offer(u)} else if(candidate!=null)note.text="Vídeo identificado na rede. Toque em Usar vídeo encontrado." else note.text="Nenhum MP4 direto encontrado. Se o Reel usa streaming segmentado, utilize o download oficial ou importe um arquivo autorizado."}}}
  layout.addView(scan)
  val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudobol Instagram: requisições="+requestCount.get()+", MP4="+mp4Count.get()+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw+", intervalos="+rangeReport();val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
  val reload=Button(this).apply{text="Recarregar em modo desktop";setOnClickListener{web.reload()}};layout.addView(reload)
@@ -171,7 +187,7 @@ class MainActivity: Activity() {
  c.connectTimeout=15000;c.readTimeout=30000
  headers.forEach{(k,v)->c.setRequestProperty(k,v)}
  val code=c.responseCode
- if(code!=200)error("Servidor retornou HTTP "+code)
+ if(code!=200 && !(code==206 && c.getHeaderField("Content-Range")=="bytes 0-"+(c.contentLengthLong-1)+"/"+c.contentLengthLong && c.contentLengthLong>0))error("Servidor retornou HTTP "+code)
  val mime=c.contentType.orEmpty()
  if(!mime.startsWith("video/")&&!mime.startsWith("application/octet-stream"))error("Resposta não é vídeo: "+mime)
  val limit=150L*1024*1024
@@ -189,15 +205,90 @@ class MainActivity: Activity() {
  }
  if(!valid)error("Sem faixa de vídeo completa")
  }catch(e:Exception){error("Arquivo sem vídeo reproduzível ("+target.length()+" bytes). Pode ser um segmento do Instagram. Use o download oficial ou importe um MP4 autorizado.")}finally{extractor.release()}
- runOnUiThread{mediaHeaders=emptyMap();show(Uri.fromFile(target));status.text="Arquivo validado. Confira a prévia."}
+ runOnUiThread{mediaHeaders=emptyMap();show(Uri.fromFile(target));status.text="Arquivo validado. Confira a prévia e toque em Enviar ao editor."}
  }catch(e:Exception){file?.delete();runOnUiThread{status.text="Validação falhou: "+e.message}}finally{connection?.disconnect()}
  }.start()
  }
+ private lateinit var destination: Spinner
+ private fun chooseDestination(url:String){
+  val h=Uri.parse(url).host.orEmpty().lowercase()
+  if(h=="instagram.com"||h.endsWith(".instagram.com")) destination.setSelection(1)
+  if(h=="tiktok.com"||h.endsWith(".tiktok.com")) destination.setSelection(0)
+ }
+ override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+  super.onActivityResult(requestCode,resultCode,data)
+  if(requestCode==734 && resultCode==Activity.RESULT_OK) data?.data?.let{u->
+   if(u.scheme=="content"){mediaHeaders=emptyMap();show(u)}
+  }
+ }
+ private fun openEditor(){
+  val source=media
+  if(source==null || source.scheme !in listOf("file","content")){status.text="Escolha um vídeo ou extraia uma publicação primeiro.";return}
+  preview.pause()
+  val base="https://cortalizando-memes.vercel.app/"
+  val page=base+if(destination.selectedItemPosition==1)"memes/" else "cortalizando/"
+  val path=base+"tudio-local-"+java.util.UUID.randomUUID()
+  val dialog=android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar)
+  val box=LinearLayout(this).apply{orientation=1}
+  val back=Button(this).apply{text="Voltar à prévia";setOnClickListener{dialog.dismiss()}}
+  val web=android.webkit.WebView(this)
+  box.addView(back);box.addView(web,LinearLayout.LayoutParams(-1,0,1f))
+  dialog.setContentView(box)
+  web.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false}
+  var started=false
+  web.webViewClient=object:android.webkit.WebViewClient(){
+   override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
+    val u=request.url
+    if(u.toString()==page)return false
+    if(request.isForMainFrame && u.scheme=="https" && request.hasGesture())runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}
+    return true
+   }
+   override fun shouldInterceptRequest(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):android.webkit.WebResourceResponse?{
+    if(request.url.toString()!=path || request.method!="GET")return null
+    return try{
+     val stream=contentResolver.openInputStream(source)?:error("Arquivo indisponível")
+     android.webkit.WebResourceResponse("video/mp4",null,200,"OK",mapOf("Cache-Control" to "no-store","Cross-Origin-Resource-Policy" to "same-origin"),stream)
+    }catch(e:Exception){android.webkit.WebResourceResponse("text/plain","utf-8",404,"Unavailable",emptyMap(),null)}
+   }
+   override fun onPageFinished(view:android.webkit.WebView,url:String){
+    if(started || url!=page || view.url!=page)return
+    started=true
+    view.evaluateJavascript("""
+     (async()=>{
+      if(location.href!='$page')return;
+      const field=document.getElementById('file'),video=document.getElementById('v');
+      const note=document.createElement('div');
+      note.style.cssText='position:fixed;top:12px;left:5%;width:90%;z-index:99999;padding:12px;background:#202620;color:#c6ff00;border-radius:16px';
+      document.body.append(note);note.textContent='Importando vídeo do Tudio…';
+      try{
+       const res=await fetch('$path',{cache:'no-store',credentials:'omit',redirect:'error'});
+       if(!res.ok)throw Error();
+       const blob=await res.blob();
+       if(!blob.size)throw Error();
+       const dt=new DataTransfer();
+       dt.items.add(new File([blob],'Tudio.mp4',{type:blob.type}));
+       field.files=dt.files;
+       await new Promise((ok,fail)=>{
+        const timer=setTimeout(fail,30000);
+        video.addEventListener('loadeddata',()=>{clearTimeout(timer);ok()},{once:true});
+        video.addEventListener('error',fail,{once:true});
+        field.dispatchEvent(new Event('change',{bubbles:true}));
+       });
+       note.remove();document.getElementById('c')?.scrollIntoView({block:'center'});
+      }catch(e){note.textContent='Não foi possível abrir este vídeo. Volte à prévia e escolha um MP4 compatível.';setTimeout(()=>note.remove(),7000)}
+     })()
+    """.trimIndent(),null)
+   }
+  }
+  dialog.setOnDismissListener{web.stopLoading();box.removeView(web);web.destroy()}
+  dialog.show();web.loadUrl(page)
+ }
+
  private fun findVideo(html:String):String? {
  val meta=Regex("""<meta\b[^>]*>""",RegexOption.IGNORE_CASE)
  val attr=Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""")
  for(tag in meta.findAll(html)){val m=attr.findAll(tag.value).associate{it.groupValues[1].lowercase() to it.groupValues[2]};if((m["property"]?:m["name"]) in listOf("og:video","og:video:url","og:video:secure_url","twitter:player:stream")){val u=m["content"]?.replace("&amp;","&");if(u?.startsWith("https://")==true)return u}}
- val keys=Regex(""""(?:video_url|playback_url|contentUrl)"\s*:\s*("(?:\\.|[^"\\])*")""")
+ val keys=Regex(""""(?:playAddr|downloadAddr|video_url|playback_url|contentUrl)"\s*:\s*("(?:\\.|[^"\\])*")""")
  for(match in keys.findAll(html)){val u=runCatching{org.json.JSONTokener(match.groupValues[1]).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)return u}
  return null
  }
