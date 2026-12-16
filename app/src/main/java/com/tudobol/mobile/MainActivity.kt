@@ -8,6 +8,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.widget.*
 import android.view.View
+import android.media.*
+import java.io.File
 import java.net.URL
 import java.net.HttpURLConnection
 
@@ -111,7 +113,10 @@ class MainActivity: Activity() {
  private fun tweetLink():String? {val raw=Regex("https://[^\\s]+").find(input.text.toString())?.value?:return null;val u=Uri.parse(raw);if(u.host?.lowercase() !in listOf("x.com","www.x.com","twitter.com","www.twitter.com","mobile.twitter.com"))return null;val id=Regex("/status/(\\d+)").find(u.path.orEmpty())?.groupValues?.get(1)?:return null;return "https://x.com/i/status/"+id}
  private fun sendTweet(){val link=tweetLink()?:run{status.text="Compartilhe um tweet válido do X.";return};val target=Uri.parse(if(project=="TudoPOP")"https://tudopop.vercel.app/" else "https://tudobol.vercel.app/memes/").buildUpon().appendQueryParameter("tweet",link).build();startActivity(Intent(Intent.ACTION_VIEW,target));status.text="Tweet encaminhado ao editor "+project+"."}
  private fun show(u:Uri){media=u;preview.setVideoURI(u,mediaHeaders);preview.setOnErrorListener{_,what,extra->status.text="Falha na reprodução (código "+what+"/"+extra+"). O endereço pode estar expirado ou conter apenas uma faixa.";true};preview.setMediaController(MediaController(this).apply{setAnchorView(preview)});preview.start();status.text="Vídeo recebido. Confira a prévia."}
- private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};chooseDestination(link);status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
+ private fun extract(){val link=Regex("https://[^\\s]+").find(input.text.toString())?.value ?: run{status.text="Link HTTPS não encontrado.";return};chooseDestination(link)
+ val h=Uri.parse(link).host.orEmpty().lowercase()
+ if(h=="tiktok.com"||h.endsWith(".tiktok.com")){assisted();return}
+ status.text="Consultando publicação…";mediaHeaders=emptyMap();media=null;preview.stopPlayback()
  Thread{try{val c=URL(link).openConnection() as HttpURLConnection;c.connectTimeout=15000;c.readTimeout=15000;c.setRequestProperty("User-Agent","Mozilla/5.0");val type=c.contentType.orEmpty();val code=c.responseCode;if(code !in 200..299)error("HTTP "+code)
  val found=if(type.startsWith("video/"))c.url.toString() else {val html=c.inputStream.bufferedReader().use{it.readText()};findVideo(html) ?: error(if(html.contains("login",true)) "Instagram não disponibilizou o vídeo nesta resposta. Tente compartilhar o arquivo de vídeo diretamente." else "Nenhum endereço de vídeo público encontrado (HTTP "+code+").")};c.disconnect();require(found.startsWith("https://"));runOnUiThread{mediaHeaders=mapOf("Referer" to link,"User-Agent" to "Mozilla/5.0");prepareMedia(found)}
  }catch(e:Exception){runOnUiThread{status.text="Extração direta falhou: "+e.message;android.app.AlertDialog.Builder(this).setTitle("Extração assistida").setMessage("Abrir a publicação no navegador interno?").setPositiveButton("Abrir"){_,_->assisted()}.setNegativeButton("Cancelar",null).show()}}}.start()}
@@ -128,6 +133,9 @@ class MainActivity: Activity() {
  val use=Button(this).apply{text="Usar vídeo encontrado";isEnabled=false}
  layout.addView(use)
  val dialog=android.app.Dialog(this);dialog.setContentView(layout);dialog.window?.setLayout(-1,-1)
+ val sources=linkedMapOf<String,Map<String,String>>()
+ val working=java.util.concurrent.atomic.AtomicBoolean(false)
+ val alive=java.util.concurrent.atomic.AtomicBoolean(true)
  var candidate:String?=null
  val mp4Count=java.util.concurrent.atomic.AtomicInteger()
  val partialCount=java.util.concurrent.atomic.AtomicInteger()
@@ -136,7 +144,10 @@ class MainActivity: Activity() {
  val ranges=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.ConcurrentSkipListSet<String>>()
  fun rangeReport():String=ranges.entries.sortedBy{it.key}.mapIndexed{i,e->"Faixa "+(i+1)+": "+e.value.take(40).joinToString(",")}.joinToString(" | ")
 
- fun offer(url:String){runOnUiThread{if(dialog.isShowing){if(candidate==null)candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
+ fun offer(url:String,headers:Map<String,String> = emptyMap()){runOnUiThread{if(dialog.isShowing && trustedMedia(Uri.parse(url))){
+ if(sources.size<32 && url !in sources)sources[url]=headers.filterKeys{it.lowercase() in listOf("referer","user-agent","origin","accept")}
+ if(working.get())return@runOnUiThread
+ if(candidate==null)candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
  web.settings.userAgentString="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
  web.settings.useWideViewPort=true;web.settings.loadWithOverviewMode=true;web.settings.mediaPlaybackRequiresUserGesture=true
  web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
@@ -159,10 +170,9 @@ class MainActivity: Activity() {
  val h=u.host.orEmpty().lowercase()
  val path=u.path.orEmpty()
  val ig=h.endsWith(".cdninstagram.com")||h.endsWith(".fbcdn.net")
- val tt=listOf("tiktok.com","tiktokcdn.com","tiktokcdn-us.com","tiktokv.com","tiktokv.us","byteoversea.com").any{h==it||h.endsWith("."+it)}
- if((ig || tt || h=="video.twimg.com") && (path.endsWith(".mp4",true)||tt&&(path.contains("/video/tos")||path.contains("/aweme/v1/play")||u.getQueryParameter("mime_type")?.startsWith("video")==true))){
+ if(trustedMedia(u) && (path.endsWith(".mp4",true)||path.endsWith(".m4a",true)||!ig&&(path.contains("/video/tos")||path.contains("/aweme/v1/play")||u.getQueryParameter("mime_type")?.startsWith("video")==true))){
  val parts=u.encodedQuery?.split("&")?.filterNot{it.substringBefore("=").lowercase() in setOf("bytestart","byteend","range")}
- offer(if(ig)u.buildUpon().encodedQuery(parts?.joinToString("&")?.ifEmpty{null}).build().toString() else u.toString())
+ offer(if(ig)u.buildUpon().encodedQuery(parts?.joinToString("&")?.ifEmpty{null}).build().toString() else u.toString(),request.requestHeaders)
  }
  }
  return null
@@ -172,10 +182,254 @@ class MainActivity: Activity() {
  layout.addView(scan)
  val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudobol Instagram: requisições="+requestCount.get()+", MP4="+mp4Count.get()+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw+", intervalos="+rangeReport();val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
  val reload=Button(this).apply{text="Recarregar em modo desktop";setOnClickListener{web.reload()}};layout.addView(reload)
- use.setOnClickListener{val u=candidate;if(u!=null){mediaHeaders=mapOf("User-Agent" to web.settings.userAgentString,"Referer" to (web.url?:link));dialog.dismiss();prepareMedia(u)}}
- dialog.setOnDismissListener{android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
+ use.setOnClickListener{
+  if(!working.compareAndSet(false,true))return@setOnClickListener
+  use.isEnabled=false
+  note.text="Conferindo o vídeo e o áudio…"
+  web.evaluateJavascript("""(()=>{
+   const list=Array.from(document.querySelectorAll("video")).filter(v=>{const r=v.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.width>0});
+   const v=list.find(v=>!v.paused)||list[0];
+   return {url:v?.currentSrc||v?.src||"",duration:v?.duration||0};
+  })()"""){raw->
+   if(!alive.get())return@evaluateJavascript
+   val player=runCatching{org.json.JSONObject(raw)}.getOrNull()
+   val duration=((player?.optDouble("duration",0.0)?:0.0)*1000000).toLong()
+   val direct=player?.optString("url").orEmpty()
+   val choices=(listOfNotNull(direct,candidate)+sources.keys).distinct().filter{trustedMedia(Uri.parse(it))}.take(10)
+   val userAgent=web.settings.userAgentString
+   val from=if(host=="tiktok.com"||host.endsWith(".tiktok.com"))"https://www.tiktok.com/" else if(host.endsWith("instagram.com"))"https://www.instagram.com/" else "https://x.com/"
+   val requests=choices.associateWith{url->
+    val h=mutableMapOf("User-Agent" to userAgent,"Referer" to from)
+    sources[url]?.forEach{(key,value)->if(key.lowercase() in listOf("user-agent","referer","origin","accept"))h[key]=value}
+    h.toMap()
+   }
+   Thread{
+    val temp=mutableListOf<File>()
+    var keep:File?=null
+    var denied=false
+    try{
+     var movie:TrackFile?=null
+     val sounds=mutableListOf<TrackFile>()
+     var bytes=0L
+     for((url,headers) in requests){
+      if(!alive.get())return@Thread
+      if(bytes>200L*1024*1024)break
+      val target=File.createTempFile("tudio_import_",".mp4",cacheDir)
+      temp.add(target)
+      val track=try{
+       val local=from.contains("tiktok.com") && readInPlayer(web,url,target,alive)
+       if(!local)downloadTrack(url,target,headers){alive.get()}
+       inspect(target)
+      }catch(e:Exception){
+       if(e.message=="HTTP 403")denied=true
+       continue
+      }finally{bytes+=target.length()}
+      if(track.video>0 && (duration==0L || kotlin.math.abs(track.video-duration)<=350000L)){
+       if(track.audio>0){keep=target;break}
+       if(movie==null)movie=track
+      }else if(track.video==0L && track.audio>0)sounds.add(track)
+      val v=movie
+      if(v!=null){
+       val sound=sounds.minByOrNull{kotlin.math.abs(it.audio-v.video)}
+       if(sound!=null && kotlin.math.abs(sound.audio-v.video)<=250000L){
+        runOnUiThread{note.text="Unindo vídeo e áudio…"}
+        keep=combine(v,sound)
+        temp.add(keep)
+        break
+       }
+      }
+     }
+     val result=keep
+     if(result==null)error(when{
+      movie!=null->"O vídeo está sem áudio. Ative o som na publicação, reproduza alguns segundos e tente novamente."
+      denied->"A plataforma recusou o acesso (403). Reabra o post no Tudio ou escolha o vídeo salvo na galeria."
+      else->"Não encontrei o vídeo completo. Reproduza o post com som e tente novamente."
+     })
+     runOnUiThread{
+      if(!alive.get()){result.delete();return@runOnUiThread}
+      dialog.dismiss()
+      mediaHeaders=emptyMap()
+      show(Uri.fromFile(result))
+      status.text="Vídeo com áudio. Confira a prévia antes de enviar."
+     }
+    }catch(e:Exception){
+     runOnUiThread{
+      working.set(false);use.isEnabled=true
+      note.text=if(e is IllegalStateException && (e.message?.length?:0)>25)e.message else "Não consegui unir as faixas. Reproduza com som e tente novamente."
+     }
+    }finally{temp.filter{it!=keep}.forEach{it.delete()}}
+   }.start()
+  }
+ }
+ dialog.setOnDismissListener{alive.set(false);android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
  dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(if(host.endsWith("instagram.com")) uri.buildUpon().clearQuery().fragment(null).build().toString() else link)
  }
+ private data class TrackFile(val file:File,val video:Long,val audio:Long)
+ private fun inspect(file:File):TrackFile{
+  val ex=MediaExtractor()
+  try{
+   ex.setDataSource(file.absolutePath)
+   var video=0L
+   var audio=0L
+   for(i in 0 until ex.trackCount){
+    val f=ex.getTrackFormat(i)
+    val mime=f.getString(MediaFormat.KEY_MIME).orEmpty()
+    val time=if(f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L
+    ex.selectTrack(i)
+    val valid=ex.sampleSize>0 && ex.sampleTime>=0
+    ex.unselectTrack(i)
+    if(valid && mime.startsWith("video/"))video=maxOf(video,time)
+    if(valid && mime.startsWith("audio/"))audio=maxOf(audio,time)
+   }
+   return TrackFile(file,video,audio)
+  }finally{ex.release()}
+ }
+ private fun combine(movie:TrackFile,sound:TrackFile):File{
+  val output=File.createTempFile("tudio_mix_",".mp4",cacheDir)
+  val v=MediaExtractor()
+  val a=MediaExtractor()
+  try{
+   v.setDataSource(movie.file.absolutePath)
+   a.setDataSource(sound.file.absolutePath)
+   fun select(e:MediaExtractor,type:String):MediaFormat{
+    val i=(0 until e.trackCount).first{e.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith(type)}
+    e.selectTrack(i)
+    return e.getTrackFormat(i)
+   }
+   val vf=select(v,"video/")
+   val af=select(a,"audio/")
+   val mux=MediaMuxer(output.absolutePath,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+   try{
+    if(vf.containsKey(MediaFormat.KEY_ROTATION))mux.setOrientationHint(vf.getInteger(MediaFormat.KEY_ROTATION))
+    val vi=mux.addTrack(vf)
+    val ai=mux.addTrack(af)
+    mux.start()
+    val info=MediaCodec.BufferInfo()
+    var bytes=java.nio.ByteBuffer.allocateDirect(1024*1024)
+    val origin=minOf(v.sampleTime,a.sampleTime)
+    while(v.sampleSize>=0 || a.sampleSize>=0){
+     val video=a.sampleSize<0 || (v.sampleSize>=0 && v.sampleTime<=a.sampleTime)
+     val ex=if(video)v else a
+     require(ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED==0)
+     require(ex.sampleSize in 1L..32L*1024*1024)
+     if(ex.sampleSize>bytes.capacity())bytes=java.nio.ByteBuffer.allocateDirect(ex.sampleSize.toInt())
+     bytes.clear()
+     val n=ex.readSampleData(bytes,0)
+     require(n>0)
+     val flags=if(ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC!=0)MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+     info.set(0,n,ex.sampleTime-origin,flags)
+     mux.writeSampleData(if(video)vi else ai,bytes,info)
+     ex.advance()
+    }
+    mux.stop()
+   }finally{mux.release()}
+   val check=inspect(output)
+   require(check.video>0 && check.audio>0 && kotlin.math.abs(check.video-movie.video)<350000 && kotlin.math.abs(check.audio-sound.audio)<350000)
+   return output
+  }catch(e:Exception){output.delete();throw e}finally{v.release();a.release()}
+ }
+ private fun trustedMedia(u:Uri):Boolean{
+  val h=u.host.orEmpty().lowercase()
+  return u.scheme=="https" && u.userInfo==null && u.port in listOf(-1,443) &&
+   listOf("cdninstagram.com","fbcdn.net","video.twimg.com","tiktok.com","tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","tiktokcdn-us.net","tiktokcdn-eu.net","tiktokv.com","tiktokv.us","byteoversea.com","ibytedtos.com","muscdn.com").any{h==it || h.endsWith("."+it)}
+ }
+ private fun downloadTrack(src:String,file:File,headers:Map<String,String>,active:()->Boolean){
+  var address=src
+  var redirects=0
+  val limit=150L*1024*1024
+  var total=0L
+  var size=-1L
+  file.outputStream().use{out->
+   for(part in 0 until 96){
+    check(active())
+    val u=Uri.parse(address)
+    require(trustedMedia(u))
+    val c=URL(address).openConnection() as HttpURLConnection
+    try{
+     c.instanceFollowRedirects=false
+     c.connectTimeout=9000;c.readTimeout=15000
+     headers.forEach{(k,v)->c.setRequestProperty(k,v)}
+     c.setRequestProperty("Accept-Encoding","identity")
+     c.setRequestProperty("Range","bytes="+total+"-")
+     val code=c.responseCode
+     if(code in listOf(301,302,303,307,308)){
+      require(++redirects<=5)
+      address=URL(c.url,c.getHeaderField("Location")?:error("Redirecionamento inválido")).toString()
+      continue
+     }
+     if(code!=200 && code!=206)error("HTTP "+code)
+     require(code==206 || total==0L)
+     val end=if(code==206){
+      val m=Regex("""bytes (\d+)-(\d+)/(\d+)""",RegexOption.IGNORE_CASE).matchEntire(c.getHeaderField("Content-Range").orEmpty())?:error("Intervalo incompleto")
+      val (start,last,len)=m.destructured
+      require(start.toLong()==total && (size<0 || size==len.toLong()))
+      size=len.toLong()
+      (last.toLong()+1).also{require(it>total && it<=size)}
+     }else{size=c.contentLengthLong;size}
+     if(size>limit)error("Vídeo acima de 150 MB")
+     c.inputStream.use{stream->
+      val b=ByteArray(65536)
+      while(true){
+       val n=stream.read(b)
+       if(n<0)break
+       total+=n
+       require(active() && total<=limit)
+       out.write(b,0,n)
+      }
+     }
+     require(total>0 && (end<0 || end==total))
+     if(size<0 || total==size)return
+    }finally{c.disconnect()}
+   }
+  }
+  error("Download incompleto")
+ }
+ // Read a playable URL using the original WebView session. No JS interface
+ // and no session credentials are copied to the app's network client.
+ private fun readInPlayer(web:android.webkit.WebView,url:String,out:File,alive:java.util.concurrent.atomic.AtomicBoolean):Boolean{
+  val id="tudio"+java.util.UUID.randomUUID().toString().replace("-","")
+  fun js(script:String):String{
+   val value=java.util.concurrent.CompletableFuture<String>()
+   runOnUiThread{
+    val page=Uri.parse(web.url.orEmpty())
+    val h=page.host.orEmpty()
+    if(!alive.get()||page.scheme!="https"||!(h=="tiktok.com"||h.endsWith(".tiktok.com")))value.complete("null")
+    else web.evaluateJavascript(script){value.complete(it)}
+   }
+   return value.get(5,java.util.concurrent.TimeUnit.SECONDS)
+  }
+  return try{
+   js("""(()=>{
+    const o=window.$id={state:0};
+    fetch(${org.json.JSONObject.quote(url)},{credentials:"include",referrerPolicy:"strict-origin-when-cross-origin"}).then(async r=>{
+     if(!r.ok||Number(r.headers.get("Content-Length"))>157286400)throw Error();
+     const a=new Uint8Array(await r.arrayBuffer());
+     if(!a.length||a.length>157286400)throw Error();
+     if(r.status===206&&r.headers.get('Content-Range')!=='bytes 0-'+(a.length-1)+'/'+a.length)throw Error();
+     o.data=a;o.state=a.length;
+    }).catch(()=>o.state=-1);
+   })()""")
+   var length=0
+   val deadline=android.os.SystemClock.elapsedRealtime()+20000
+   while(length==0 && alive.get() && android.os.SystemClock.elapsedRealtime()<deadline){
+    Thread.sleep(120)
+    length=js("window.$id?.state").toIntOrNull()?:-1
+   }
+   require(length in 1..157286400)
+   out.outputStream().use{dest->
+    var pos=0
+    while(pos<length){
+     val end=minOf(length,pos+196608)
+     val raw=js("""(()=>{const a=window.$id.data.subarray($pos,$end);let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)})()""")
+     val data=android.util.Base64.decode(org.json.JSONTokener(raw).nextValue() as String,android.util.Base64.DEFAULT)
+     require(data.size==end-pos)
+     dest.write(data);pos=end
+    }
+   }
+   true
+  }catch(e:Exception){false}finally{runOnUiThread{if(alive.get())web.evaluateJavascript("delete window.$id",null)}}
+ }
+
  private fun prepareMedia(url:String){
  status.text="Validando arquivo de vídeo…"
  val headers=mediaHeaders.toMap()
@@ -195,18 +449,14 @@ class MainActivity: Activity() {
  val target=java.io.File.createTempFile("tudobol_",".mp4",cacheDir);file=target
  c.inputStream.use{src->target.outputStream().use{dst->val buffer=ByteArray(65536);var total=0L;while(true){val n=src.read(buffer);if(n<0)break;total+=n;if(total>limit)error("Vídeo acima de 150 MB");dst.write(buffer,0,n)}}}
  if(target.length()==0L||(c.contentLengthLong>=0&&target.length()!=c.contentLengthLong))error("Download incompleto")
- val extractor=android.media.MediaExtractor()
- try{
- target.inputStream().use{stream->extractor.setDataSource(stream.fd)}
- var valid=false
- for(i in 0 until extractor.trackCount){
- val format=extractor.getTrackFormat(i)
- if(format.getString(android.media.MediaFormat.KEY_MIME).orEmpty().startsWith("video/")&&format.containsKey(android.media.MediaFormat.KEY_DURATION)&&format.getLong(android.media.MediaFormat.KEY_DURATION)>0){extractor.selectTrack(i);valid=extractor.sampleTime>=0;break}
- }
- if(!valid)error("Sem faixa de vídeo completa")
- }catch(e:Exception){error("Arquivo sem vídeo reproduzível ("+target.length()+" bytes). Pode ser um segmento do Instagram. Use o download oficial ou importe um MP4 autorizado.")}finally{extractor.release()}
+ val tracks=inspect(target)
+ if(tracks.video<=0)error("Arquivo sem faixa de vídeo.")
+ val h=Uri.parse(headers["Referer"].orEmpty()).host.orEmpty()
+ if(tracks.audio<=0 && (h=="instagram.com"||h.endsWith(".instagram.com")))error("O Instagram separou o áudio.")
  runOnUiThread{mediaHeaders=emptyMap();show(Uri.fromFile(target));status.text="Arquivo validado. Confira a prévia e toque em Enviar ao editor."}
- }catch(e:Exception){file?.delete();runOnUiThread{status.text="Validação falhou: "+e.message}}finally{connection?.disconnect()}
+ }catch(e:Exception){file?.delete();runOnUiThread{status.text="Validação falhou: "+e.message
+ val host=Uri.parse(headers["Referer"].orEmpty()).host.orEmpty()
+ if(!isFinishing && !isDestroyed && (host=="instagram.com"||host.endsWith(".instagram.com")))assisted()}}finally{connection?.disconnect()}
  }.start()
  }
  private lateinit var destination: Spinner
