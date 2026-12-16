@@ -700,6 +700,7 @@ class MainActivity: Activity() {
   box.addView(back);box.addView(web,LinearLayout.LayoutParams(-1,0,1f))
   dialog.setContentView(box)
   web.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false}
+  web.webChromeClient=android.webkit.WebChromeClient()
   var started=false
   web.webViewClient=object:android.webkit.WebViewClient(){
    override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
