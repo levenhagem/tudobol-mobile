@@ -147,7 +147,7 @@ class MainActivity: Activity() {
  fun offer(url:String,headers:Map<String,String> = emptyMap()){runOnUiThread{if(dialog.isShowing && trustedMedia(Uri.parse(url))){
  if(sources.size<32 && url !in sources)sources[url]=headers.filterKeys{it.lowercase() in listOf("referer","user-agent","origin","accept")}
  if(working.get())return@runOnUiThread
- if(candidate==null)candidate=url;note.text="Vídeo identificado. Confira a prévia antes de salvar.";use.isEnabled=true}}}
+ if(candidate==null)candidate=url;note.text="Reproduza com som por alguns segundos e toque em Usar vídeo encontrado.";use.isEnabled=true}}}
  web.settings.userAgentString="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
  web.settings.useWideViewPort=true;web.settings.loadWithOverviewMode=true;web.settings.mediaPlaybackRequiresUserGesture=true
  web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
@@ -185,7 +185,7 @@ class MainActivity: Activity() {
  use.setOnClickListener{
   if(!working.compareAndSet(false,true))return@setOnClickListener
   use.isEnabled=false
-  note.text="Conferindo o vídeo e o áudio…"
+  note.text="Conferindo o vídeo e o áudio. Mantenha esta tela aberta…"
   web.evaluateJavascript("""(()=>{
    const list=Array.from(document.querySelectorAll("video")).filter(v=>{const r=v.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.width>0});
    const v=list.find(v=>!v.paused)||list[0];
@@ -239,9 +239,21 @@ class MainActivity: Activity() {
        }
       }
      }
+     val silent=movie?.file
+     if(keep==null && silent!=null){
+      keep=silent
+      runOnUiThread{
+       if(!alive.get()){silent.delete();return@runOnUiThread}
+       android.app.AlertDialog.Builder(this).setTitle("Áudio não encontrado")
+        .setMessage("Ative o som da publicação e deixe tocar alguns segundos antes de tentar de novo.")
+        .setPositiveButton("Tentar novamente"){_,_->silent.delete();working.set(false);use.isEnabled=true;note.text="Reproduza com som e toque em Usar vídeo encontrado."}
+        .setNegativeButton("Usar sem áudio"){_,_->dialog.dismiss();mediaHeaders=emptyMap();show(Uri.fromFile(silent));status.text="Vídeo importado sem áudio."}
+        .setOnCancelListener{silent.delete();working.set(false);use.isEnabled=true}.show()
+      }
+      return@Thread
+     }
      val result=keep
      if(result==null)error(when{
-      movie!=null->"O vídeo está sem áudio. Ative o som na publicação, reproduza alguns segundos e tente novamente."
       denied->"A plataforma recusou o acesso (403). Reabra o post no Tudio ou escolha o vídeo salvo na galeria."
       else->"Não encontrei o vídeo completo. Reproduza o post com som e tente novamente."
      })
@@ -274,9 +286,20 @@ class MainActivity: Activity() {
    for(i in 0 until ex.trackCount){
     val f=ex.getTrackFormat(i)
     val mime=f.getString(MediaFormat.KEY_MIME).orEmpty()
-    val time=if(f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L
+    var time=if(f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L
     ex.selectTrack(i)
     val valid=ex.sampleSize>0 && ex.sampleTime>=0
+    if(valid && time<=0L){
+     val start=ex.sampleTime
+     var last=start
+     var step=0L
+     while(ex.advance()){
+      val t=ex.sampleTime
+      if(t>last){step=t-last;last=t}
+     }
+     time=last-start+step
+     ex.seekTo(0L,MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+    }
     ex.unselectTrack(i)
     if(valid && mime.startsWith("video/"))video=maxOf(video,time)
     if(valid && mime.startsWith("audio/"))audio=maxOf(audio,time)
@@ -401,7 +424,9 @@ class MainActivity: Activity() {
   return try{
    js("""(()=>{
     const o=window.$id={state:0};
-    fetch(${org.json.JSONObject.quote(url)},{credentials:"include",referrerPolicy:"strict-origin-when-cross-origin"}).then(async r=>{
+    const resource=${org.json.JSONObject.quote(url)};
+    const request=credentials=>fetch(resource,{credentials,referrerPolicy:"strict-origin-when-cross-origin"});
+    request("include").catch(()=>request("same-origin")).then(async r=>{
      if(!r.ok||Number(r.headers.get("Content-Length"))>157286400)throw Error();
      const a=new Uint8Array(await r.arrayBuffer());
      if(!a.length||a.length>157286400)throw Error();
