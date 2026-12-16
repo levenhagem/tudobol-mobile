@@ -6,3 +6,5 @@ buildTypes { getByName("debug") { if(System.getenv("TUDOBOL_KEYSTORE") != null) 
 defaultConfig { applicationId = "com.tudobol.mobile"; minSdk = 29; targetSdk = 35; versionCode = (System.getenv("TUDOBOL_BUILD") ?: "2").toInt(); versionName = "0.2-alpha."+versionCode }
 }
 kotlin { jvmToolchain(17) }
+
+dependencies { implementation("androidx.webkit:webkit:1.12.1") }
