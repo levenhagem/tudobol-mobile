@@ -127,10 +127,10 @@ class MainActivity: Activity() {
  if(host!="tiktok.com"&&!host.endsWith(".tiktok.com")&&host!="instagram.com"&&!host.endsWith(".instagram.com")&&host!="x.com"&&host!="twitter.com"&&host!="www.x.com"&&host!="www.twitter.com"){status.text="Modo assistido disponível para TikTok, Instagram e X.";return}
  val web=android.webkit.WebView(this)
  val layout=LinearLayout(this).apply{orientation=1;setBackgroundColor(Color.rgb(17,20,17))}
- val note=TextView(this).apply{text="Reproduza a publicação. Aguardando vídeo disponível…";setTextColor(Color.WHITE);setPadding(dp(12),dp(12),dp(12),dp(12))}
+ val note=TextView(this).apply{text="Abra a publicação e toque em Detectar vídeo e áudio. Pode deixar no mudo.";setTextColor(Color.WHITE);setPadding(dp(12),dp(12),dp(12),dp(12))}
  layout.addView(note)
  layout.addView(web,LinearLayout.LayoutParams(-1,0,1f))
- val use=Button(this).apply{text="Usar vídeo encontrado";isEnabled=false}
+ val use=Button(this).apply{text="Detectar vídeo e áudio"}
  layout.addView(use)
  val dialog=android.app.Dialog(this);dialog.setContentView(layout);dialog.window?.setLayout(-1,-1)
  val sources=linkedMapOf<String,Map<String,String>>()
@@ -147,9 +147,9 @@ class MainActivity: Activity() {
  fun offer(url:String,headers:Map<String,String> = emptyMap()){runOnUiThread{if(dialog.isShowing && trustedMedia(Uri.parse(url))){
  if(sources.size<32 && url !in sources)sources[url]=headers.filterKeys{it.lowercase() in listOf("referer","user-agent","origin","accept")}
  if(working.get())return@runOnUiThread
- if(candidate==null)candidate=url;note.text="Reproduza com som por alguns segundos e toque em Usar vídeo encontrado.";use.isEnabled=true}}}
+ if(candidate==null)candidate=url;note.text="Mídia encontrada. Toque em Detectar vídeo e áudio, mesmo no mudo.";use.isEnabled=true}}}
  web.settings.userAgentString="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
- web.settings.useWideViewPort=true;web.settings.loadWithOverviewMode=true;web.settings.mediaPlaybackRequiresUserGesture=true
+ web.settings.useWideViewPort=true;web.settings.loadWithOverviewMode=true;web.settings.mediaPlaybackRequiresUserGesture=false
  web.settings.javaScriptEnabled=true;web.settings.domStorageEnabled=true;web.settings.allowFileAccess=false;web.settings.allowContentAccess=false
  android.webkit.CookieManager.getInstance().setAcceptCookie(true)
  web.webViewClient=object:android.webkit.WebViewClient(){
@@ -157,7 +157,7 @@ class MainActivity: Activity() {
  val target=request?.url?:return false
  if(target.scheme=="http"||target.scheme=="https")return false
  if(target.scheme=="intent"||target.scheme=="instagram"){
- note.text="Redirecionamento ao aplicativo Instagram bloqueado. Tente reproduzir na página ou procurar vídeo."
+ note.text="Use Detectar vídeo e áudio nesta página. Não é necessário ativar o som."
  return true
  }
  return true
@@ -170,7 +170,7 @@ class MainActivity: Activity() {
  val h=u.host.orEmpty().lowercase()
  val path=u.path.orEmpty()
  val ig=h.endsWith(".cdninstagram.com")||h.endsWith(".fbcdn.net")
- if(trustedMedia(u) && (path.endsWith(".mp4",true)||path.endsWith(".m4a",true)||!ig&&(path.contains("/video/tos")||path.contains("/aweme/v1/play")||u.getQueryParameter("mime_type")?.startsWith("video")==true))){
+ if(trustedMedia(u) && (path.endsWith(".mp4",true)||path.endsWith(".m4a",true)||path.endsWith(".aac",true)||!ig&&(path.contains("/video/tos")||path.contains("/aweme/v1/play")||u.getQueryParameter("mime_type")?.startsWith("video")==true))){
  val parts=u.encodedQuery?.split("&")?.filterNot{it.substringBefore("=").lowercase() in setOf("bytestart","byteend","range")}
  offer(if(ig)u.buildUpon().encodedQuery(parts?.joinToString("&")?.ifEmpty{null}).build().toString() else u.toString(),request.requestHeaders)
  }
@@ -178,24 +178,102 @@ class MainActivity: Activity() {
  return null
  }
  }
- val scan=Button(this).apply{text="Procurar vídeo na página";setOnClickListener{web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video,video source,meta[property=\\\"og:video\\\"],meta[property=\\\"og:video:secure_url\\\"]')).map(v=>v.currentSrc||v.src||v.content).find(u=>u&&u.startsWith('https://'))||''})()"){raw->val u=runCatching{org.json.JSONTokener(raw).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true){candidate=u;offer(u)} else if(candidate!=null)note.text="Vídeo identificado na rede. Toque em Usar vídeo encontrado." else note.text="Nenhum MP4 direto encontrado. Se o Reel usa streaming segmentado, utilize o download oficial ou importe um arquivo autorizado."}}}
- layout.addView(scan)
- val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudobol Instagram: requisições="+requestCount.get()+", MP4="+mp4Count.get()+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw+", intervalos="+rangeReport();val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
- val reload=Button(this).apply{text="Recarregar em modo desktop";setOnClickListener{web.reload()}};layout.addView(reload)
+ val diagnostics=Button(this).apply{text="Copiar diagnóstico";setOnClickListener{web.evaluateJavascript("""JSON.stringify({videos:document.querySelectorAll("video").length,blob:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("blob:")).length,https:Array.from(document.querySelectorAll("video")).filter(v=>(v.currentSrc||v.src||"").startsWith("https:")).length,login:!!document.querySelector("input[type=password]"),ready:document.readyState})"""){raw->val report="Tudio: requisições="+requestCount.get()+", MP4="+mp4Count.get()+", parciais="+partialCount.get()+", streaming="+manifestCount.get()+", candidato="+(candidate!=null)+", página="+raw+", intervalos="+rangeReport();val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico Tudobol",report));note.text=report}}};layout.addView(diagnostics)
+ val reload=Button(this).apply{text="Recarregar publicação";setOnClickListener{if(!working.get()){sources.clear();candidate=null;web.reload()}}};layout.addView(reload)
  use.setOnClickListener{
   if(!working.compareAndSet(false,true))return@setOnClickListener
   use.isEnabled=false
   note.text="Conferindo o vídeo e o áudio. Mantenha esta tela aberta…"
   web.evaluateJavascript("""(()=>{
-   const list=Array.from(document.querySelectorAll("video")).filter(v=>{const r=v.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.width>0});
-   const v=list.find(v=>!v.paused)||list[0];
-   return {url:v?.currentSrc||v?.src||"",duration:v?.duration||0};
-  })()"""){raw->
+    const v=Array.from(document.querySelectorAll('video')).find(v=>{
+     const r=v.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.width>0&&r.height>0
+    });
+    if(v?.paused){v.muted=true;v.playsInline=true;v.play().catch(()=>{})}
+  })()""",null)
+  web.postDelayed({
+   if(!alive.get())return@postDelayed
+   web.evaluateJavascript("""(()=>{
+ const list=Array.from(document.querySelectorAll("video")).filter(v=>{
+  const r=v.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.width>0&&r.height>0
+ });
+ const v=list.find(v=>!v.paused)||list[0];
+ const urls=new Set();
+ const add=u=>{if(typeof u==="string"&&u.startsWith("https://")&&u.length<12000&&urls.size<24)urls.add(u)};
+ const audio=[],video=[];
+ const source=v?.currentSrc||v?.src;
+ add(source);
+ v?.querySelectorAll("source").forEach(s=>add(s.src));
+ const root=v?.closest("article")||document;
+ root.querySelectorAll("audio,audio source").forEach(a=>add(a.currentSrc||a.src));
+ for(const m of document.querySelectorAll('meta[property="og:video"],meta[property="og:video:secure_url"],meta[property="og:audio"]'))add(m.content);
+ const path=location.pathname.split("/");
+ try{
+  const data=JSON.parse(document.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__").textContent);
+  const item=data.__DEFAULT_SCOPE__["webapp.video-detail"].itemInfo.itemStruct;
+  if(path.includes(String(item.id))){
+   const links=p=>typeof p==="string"?add(p):(p?.UrlList||p?.urlList||[]).forEach(add);
+   links(item.video.playAddr);
+   links(item.video.downloadAddr);
+   for(const b of item.video.bitrateInfo||[])links(b.PlayAddr)
+  }
+ }catch{}
+ const code=["reel","reels","p","tv"].includes(path[1])&&path[2];
+ if(code&&location.hostname.endsWith("instagram.com")){
+  let remaining=18000;
+  const inspect=(node,depth)=>{
+   if(!node||typeof node!=="object"||depth>26||--remaining<0)return;
+   if(node.code===code||node.shortcode===code){
+    add(node.video_url);
+    const xml=node.video_dash_manifest||node.dash_info?.video_dash_manifest;
+    if(typeof xml==="string"){
+     const doc=new DOMParser().parseFromString(xml,"application/xml");
+     for(const rep of doc.getElementsByTagNameNS("*","Representation")){
+      const type=rep.getAttribute("mimeType")||rep.parentElement.getAttribute("mimeType")||rep.parentElement.getAttribute("contentType")||"";
+      const url=rep.getElementsByTagNameNS("*","BaseURL")[0]?.textContent?.trim();
+      if(url)(type.startsWith("audio")?audio:video).push([Number(rep.getAttribute("bandwidth")),url])
+     }
+    }
+    audio.sort((a,b)=>b[0]-a[0]).slice(0,2).forEach(a=>add(a[1]));
+    video.sort((a,b)=>b[0]-a[0]).slice(0,3).forEach(a=>add(a[1]));
+    for(const x of node.video_versions||[])add(x.url);
+    return
+   }
+   for(const val of Object.values(node))if(remaining>0)inspect(val,depth+1)
+  };
+  for(const s of document.querySelectorAll('script[type="application/json"]')){
+   const t=s.textContent;
+   if(t.includes(code)&&t.length<9000000)try{inspect(JSON.parse(t),0)}catch{}
+  }
+ }
+ const login=!!document.querySelector('input[type=password],form[action*="login"]');
+ if(v)performance.getEntriesByType("resource").slice(-160).reverse().forEach(e=>{
+   if(/[.](mp4|m4a)([?]|$)|mime_type=(audio|video)|[/]video[/]tos|[/]aweme[/]v1[/]play/i.test(e.name))add(e.name)
+ });
+ return {urls:[...urls],duration:v?.duration||0,login,visible:!!v};
+})()
+"""){raw->
    if(!alive.get())return@evaluateJavascript
    val player=runCatching{org.json.JSONObject(raw)}.getOrNull()
    val duration=((player?.optDouble("duration",0.0)?:0.0)*1000000).toLong()
-   val direct=player?.optString("url").orEmpty()
-   val choices=(listOfNotNull(direct,candidate)+sources.keys).distinct().filter{trustedMedia(Uri.parse(it))}.take(10)
+   val urls=player?.optJSONArray("urls")?:org.json.JSONArray()
+   val found=(0 until urls.length()).map{urls.optString(it)}
+   val login=player?.optBoolean("login")==true
+   val visible=player?.optBoolean("visible")==true
+   val observed=if(login && !visible)emptyList() else listOfNotNull(candidate)+sources.keys
+   val choices=(found+observed).mapNotNull{url->
+    val u=Uri.parse(url)
+    if(!trustedMedia(u))return@mapNotNull null
+    val h=u.host.orEmpty()
+    if(h.endsWith(".cdninstagram.com")||h.endsWith(".fbcdn.net")){
+     val query=u.encodedQuery?.split("&")?.filterNot{it.substringBefore("=").lowercase() in setOf("bytestart","byteend","range")}?.joinToString("&")
+     u.buildUpon().encodedQuery(query?.ifEmpty{null}).build().toString()
+    }else url
+   }.distinct().take(12)
+   if(choices.isEmpty()){
+    working.set(false);use.isEnabled=true
+    note.text=if(login)"A plataforma pede login. Entre pela página oficial ou escolha o arquivo na galeria." else "Nenhuma mídia disponível. Abra o post individual e tente novamente no mudo."
+    return@evaluateJavascript
+   }
    val userAgent=web.settings.userAgentString
    val from=if(host=="tiktok.com"||host.endsWith(".tiktok.com"))"https://www.tiktok.com/" else if(host.endsWith("instagram.com"))"https://www.instagram.com/" else "https://x.com/"
    val requests=choices.associateWith{url->
@@ -245,8 +323,8 @@ class MainActivity: Activity() {
       runOnUiThread{
        if(!alive.get()){silent.delete();return@runOnUiThread}
        android.app.AlertDialog.Builder(this).setTitle("Áudio não encontrado")
-        .setMessage("Ative o som da publicação e deixe tocar alguns segundos antes de tentar de novo.")
-        .setPositiveButton("Tentar novamente"){_,_->silent.delete();working.set(false);use.isEnabled=true;note.text="Reproduza com som e toque em Usar vídeo encontrado."}
+        .setMessage("A plataforma só enviou o vídeo. Tente de novo no mudo ou escolha o arquivo completo na galeria.")
+        .setPositiveButton("Tentar novamente"){_,_->silent.delete();working.set(false);use.isEnabled=true;use.performClick()}
         .setNegativeButton("Usar sem áudio"){_,_->dialog.dismiss();mediaHeaders=emptyMap();show(Uri.fromFile(silent));status.text="Vídeo importado sem áudio."}
         .setOnCancelListener{silent.delete();working.set(false);use.isEnabled=true}.show()
       }
@@ -254,8 +332,9 @@ class MainActivity: Activity() {
      }
      val result=keep
      if(result==null)error(when{
+      login->"A plataforma pede login. Entre na página oficial ou importe pela galeria."
       denied->"A plataforma recusou o acesso (403). Reabra o post no Tudio ou escolha o vídeo salvo na galeria."
-      else->"Não encontrei o vídeo completo. Reproduza o post com som e tente novamente."
+      else->"Não encontrei o vídeo completo. Tente novamente com o post aberto ou importe pela galeria."
      })
      runOnUiThread{
       if(!alive.get()){result.delete();return@runOnUiThread}
@@ -267,11 +346,12 @@ class MainActivity: Activity() {
     }catch(e:Exception){
      runOnUiThread{
       working.set(false);use.isEnabled=true
-      note.text=if(e is IllegalStateException && (e.message?.length?:0)>25)e.message else "Não consegui unir as faixas. Reproduza com som e tente novamente."
+      note.text=if(e is IllegalStateException && (e.message?.length?:0)>25)e.message else "Não consegui unir as faixas. Tente novamente no mudo."
      }
     }finally{temp.filter{it!=keep}.forEach{it.delete()}}
    }.start()
-  }
+   }
+  },1800L)
  }
  dialog.setOnDismissListener{alive.set(false);android.webkit.CookieManager.getInstance().flush();web.stopLoading();web.destroy()}
  dialog.show();dialog.window?.setLayout(-1,-1);web.loadUrl(if(host.endsWith("instagram.com")) uri.buildUpon().clearQuery().fragment(null).build().toString() else link)
