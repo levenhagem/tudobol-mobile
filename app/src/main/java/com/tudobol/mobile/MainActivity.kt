@@ -15,6 +15,8 @@ import java.net.HttpURLConnection
 
 class MainActivity: Activity() {
  private var project = "Tudobol"
+ private var bundledEditor = true
+ private var editorFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
  private lateinit var input: EditText
  private lateinit var status: TextView
  private lateinit var preview: VideoView
@@ -58,6 +60,16 @@ class MainActivity: Activity() {
  destinations.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Cortalizando · Novelas","Memes"))
  destination=destinations
  add(output,destinations,12,48)
+ val editorPrefs=getSharedPreferences("tudio_editor",MODE_PRIVATE)
+ bundledEditor=editorPrefs.getBoolean("bundled",true)
+ val localSwitch=CheckBox(this).apply{
+  text="Editor integrado (experimental)"
+  setTextColor(Color.WHITE)
+  isChecked=bundledEditor
+  setOnCheckedChangeListener{_,checked->bundledEditor=checked;editorPrefs.edit().putBoolean("bundled",checked).apply()}
+ }
+ add(output,localSwitch,8)
+ add(output,label("Desmarque para usar a versão online original.",12f,muted),2)
  button(output,"Enviar ao editor",true){openEditor()}
  button(source,"Escolher vídeo da galeria"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="video/*"},734)}
  button(output,"Baixar na galeria"){save()}
@@ -682,6 +694,11 @@ class MainActivity: Activity() {
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
   super.onActivityResult(requestCode,resultCode,data)
+  if(requestCode==735){
+   val callback=editorFileCallback;editorFileCallback=null
+   callback?.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(resultCode,data))
+   return
+  }
   if(requestCode==734 && resultCode==Activity.RESULT_OK) data?.data?.let{u->
    if(u.scheme=="content"){mediaHeaders=emptyMap();show(u)}
   }
@@ -693,24 +710,99 @@ class MainActivity: Activity() {
   val base="https://cortalizando-memes.vercel.app/"
   val page=base+if(destination.selectedItemPosition==1)"memes/" else "cortalizando/"
   val path=base+"tudio-local-"+java.util.UUID.randomUUID()
+  val local=bundledEditor
+  fun trustedEditor(u:Uri)=u.scheme=="https" && u.host=="cortalizando-memes.vercel.app" && u.userInfo==null && u.port in listOf(-1,443)
+  val packed=mapOf(
+   "/cortalizando/" to Pair("cortalizando/index.html","text/html"),
+   "/cortalizando/index.html" to Pair("cortalizando/index.html","text/html"),
+   "/memes/" to Pair("memes/index.html","text/html"),
+   "/memes/index.html" to Pair("memes/index.html","text/html"),
+   "/shared-header.css" to Pair("shared-header.css","text/css"),
+   "/export.js" to Pair("export.js","application/javascript"),
+   "/mediabunny.min.mjs" to Pair("mediabunny.min.mjs","application/javascript")
+  )
   val dialog=android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar)
   val box=LinearLayout(this).apply{orientation=1}
   val web=android.webkit.WebView(this)
   val back=Button(this).apply{text="Voltar";setOnClickListener{if(web.canGoBack())web.goBack() else dialog.dismiss()}}
-  box.addView(back);box.addView(web,LinearLayout.LayoutParams(-1,0,1f))
+  box.addView(back)
+  if(local)box.addView(TextView(this).apply{text="Tudio • Editor integrado";setPadding(dp(12),dp(4),dp(12),dp(4))})
+  box.addView(web,LinearLayout.LayoutParams(-1,0,1f))
   dialog.setContentView(box)
   web.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false}
-  web.webChromeClient=android.webkit.WebChromeClient()
+  // Keep the original online mode available. The bundled mode uses the
+  // same HTTPS origin for local static assets and genuine server API calls.
+  web.settings.mediaPlaybackRequiresUserGesture=false
+  web.settings.setSupportMultipleWindows(true)
+  var popupDialog:android.app.Dialog?=null
+  web.webChromeClient=object:android.webkit.WebChromeClient(){
+   override fun onShowFileChooser(view:android.webkit.WebView,callback:android.webkit.ValueCallback<Array<Uri>>,params:android.webkit.WebChromeClient.FileChooserParams):Boolean{
+    if(!trustedEditor(Uri.parse(view.url.orEmpty()))){callback.onReceiveValue(null);return true}
+    editorFileCallback?.onReceiveValue(null)
+    editorFileCallback=callback
+    try{startActivityForResult(params.createIntent(),735)}
+    catch(e:Exception){editorFileCallback=null;callback.onReceiveValue(null);Toast.makeText(this@MainActivity,"Não foi possível abrir os arquivos.",Toast.LENGTH_SHORT).show()}
+    return true
+   }
+   override fun onCreateWindow(view:android.webkit.WebView,isDialog:Boolean,isUserGesture:Boolean,resultMsg:android.os.Message):Boolean{
+    if(!isUserGesture || !trustedEditor(Uri.parse(view.url.orEmpty())) || popupDialog!=null)return false
+    val popup=android.app.Dialog(this@MainActivity,android.R.style.Theme_Material_NoActionBar)
+    val child=android.webkit.WebView(this@MainActivity)
+    child.settings.apply{javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false;setSupportMultipleWindows(false)}
+    child.webViewClient=object:android.webkit.WebViewClient(){
+     override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
+      val u=request.url
+      if(trustedEditor(u))return false
+      if(request.isForMainFrame && request.hasGesture() && u.scheme=="https")runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}
+      return true
+     }
+    }
+    child.webChromeClient=object:android.webkit.WebChromeClient(){
+     override fun onCloseWindow(window:android.webkit.WebView){popup.dismiss()}
+    }
+    val panel=LinearLayout(this@MainActivity).apply{orientation=1}
+    panel.addView(Button(this@MainActivity).apply{text="Voltar ao editor";setOnClickListener{popup.dismiss()}})
+    panel.addView(child,LinearLayout.LayoutParams(-1,0,1f))
+    popup.setContentView(panel)
+    popupDialog=popup
+    popup.setOnDismissListener{
+     popupDialog=null
+     android.webkit.CookieManager.getInstance().flush()
+     child.stopLoading();panel.removeView(child);child.destroy()
+     if(dialog.isShowing && trustedEditor(Uri.parse(web.url.orEmpty())))web.evaluateJavascript("window.dispatchEvent(new Event('focus'))",null)
+    }
+    val transport=resultMsg.obj as android.webkit.WebView.WebViewTransport
+    transport.webView=child
+    resultMsg.sendToTarget()
+    popup.show();popup.window?.setLayout(-1,-1)
+    return true
+   }
+  }
+  web.setDownloadListener{url,_,disposition,mime,_->
+   if(trustedEditor(Uri.parse(web.url.orEmpty())) && url.startsWith("blob:https://cortalizando-memes.vercel.app/") && url.length<600){
+    saveEditorBlob(web,url,android.webkit.URLUtil.guessFileName(url,disposition,mime),dialog)
+   }else Toast.makeText(this,"Abra um arquivo MP4 ou imagem exportada pelo editor.",Toast.LENGTH_SHORT).show()
+  }
   var started=false
   web.webViewClient=object:android.webkit.WebViewClient(){
    override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
     val u=request.url
-    if(u.scheme=="https" && u.host=="cortalizando-memes.vercel.app" && (u.port==-1 || u.port==443))return false
+    if(trustedEditor(u))return false
     if(request.isForMainFrame && u.scheme=="https" && request.hasGesture())runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}
     return true
    }
    override fun shouldInterceptRequest(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):android.webkit.WebResourceResponse?{
-    if(request.url.toString()!=path || request.method!="GET")return null
+    if(request.method!="GET" || !trustedEditor(request.url))return null
+    if(local){
+     val asset=packed[request.url.path]
+     if(asset!=null){
+      return try{
+       val stream=assets.open("editor/"+asset.first)
+       android.webkit.WebResourceResponse(asset.second,"utf-8",200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),stream)
+      }catch(e:Exception){android.webkit.WebResourceResponse("text/plain","utf-8",503,"Unavailable",emptyMap(),java.io.ByteArrayInputStream("Editor integrado indisponível. Desmarque o modo experimental.".toByteArray()))}
+     }
+    }
+    if(request.url.toString()!=path)return null
     return try{
      val stream=contentResolver.openInputStream(source)?:error("Arquivo indisponível")
      android.webkit.WebResourceResponse("video/mp4",null,200,"OK",mapOf("Cache-Control" to "no-store","Cross-Origin-Resource-Policy" to "same-origin"),stream)
@@ -746,8 +838,71 @@ class MainActivity: Activity() {
     """.trimIndent(),null)
    }
   }
-  dialog.setOnDismissListener{web.stopLoading();box.removeView(web);web.destroy()}
+  dialog.setOnDismissListener{
+   popupDialog?.dismiss()
+   editorFileCallback?.onReceiveValue(null);editorFileCallback=null
+   web.stopLoading();box.removeView(web);web.destroy()
+  }
   dialog.show();web.loadUrl(page)
+ }
+
+ // WebView has no native blob download implementation. Copy only an
+ // explicitly requested editor download into the Android Downloads folder.
+ private fun saveEditorBlob(web:android.webkit.WebView,url:String,name:String,dialog:android.app.Dialog){
+  val id="tudioExport"+java.util.UUID.randomUUID().toString().replace("-","")
+  fun js(script:String):String{
+   val result=java.util.concurrent.CompletableFuture<String>()
+   runOnUiThread{
+    val u=Uri.parse(web.url.orEmpty())
+    if(!dialog.isShowing || u.scheme!="https" || u.host!="cortalizando-memes.vercel.app" || u.port !in listOf(-1,443))result.complete("null")
+    else web.evaluateJavascript(script){result.complete(it)}
+   }
+   return result.get(10,java.util.concurrent.TimeUnit.SECONDS)
+  }
+  Toast.makeText(this,"Salvando exportação…",Toast.LENGTH_SHORT).show()
+  Thread{
+   var target:Uri?=null
+   try{
+    js("""(()=>{const o=window.$id={size:0};fetch(${org.json.JSONObject.quote(url)}).then(r=>r.blob()).then(b=>{if(!b.size||b.size>314572800||!['video/mp4','image/jpeg','image/png','video/webm'].includes(b.type.split(';')[0]))throw Error();o.blob=b;o.type=b.type.split(';')[0];o.size=b.size}).catch(()=>o.size=-1)})()""")
+    var size=0
+    val until=android.os.SystemClock.elapsedRealtime()+30000
+    while(size==0&&android.os.SystemClock.elapsedRealtime()<until){
+     Thread.sleep(100)
+     size=js("window.$id?.size").toIntOrNull()?:-1
+    }
+    require(size in 1..314572800)
+    val kind=org.json.JSONTokener(js("window.$id.type")).nextValue() as String
+    val extension=when(kind){"video/mp4"->".mp4";"video/webm"->".webm";"image/jpeg"->".jpg";"image/png"->".png";else->error("Formato não suportado")}
+    val safe=name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9_-]"),"_").take(70).ifBlank{"Tudio_"+System.currentTimeMillis()}+extension
+    val item=contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
+     put(MediaStore.Downloads.DISPLAY_NAME,safe)
+     put(MediaStore.Downloads.MIME_TYPE,kind)
+     put(MediaStore.Downloads.RELATIVE_PATH,"Download/Tudio")
+     put(MediaStore.Downloads.IS_PENDING,1)
+    })?:error("Pasta de downloads indisponível")
+    target=item
+    requireNotNull(contentResolver.openOutputStream(item)).use{out->
+     var pos=0
+     while(pos<size){
+      val end=minOf(pos+196608,size)
+      js("""(()=>{const o=window.$id;o.part=null;o.blob.slice($pos,$end).arrayBuffer().then(buf=>{const bytes=new Uint8Array(buf);let st='';for(let i=0;i<bytes.length;i+=8192)st+=String.fromCharCode(...bytes.subarray(i,i+8192));o.part=btoa(st)}).catch(()=>o.part=false)})()""")
+      var raw="null"
+      val deadline=android.os.SystemClock.elapsedRealtime()+10000
+      while(raw=="null"&&android.os.SystemClock.elapsedRealtime()<deadline){Thread.sleep(30);raw=js("window.$id?.part")}
+      val encoded=org.json.JSONTokener(raw).nextValue() as String
+      val data=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)
+      require(data.size==end-pos)
+      out.write(data);pos=end
+     }
+    }
+    contentResolver.update(item,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,0)},null,null)
+    target=null
+    runOnUiThread{Toast.makeText(this,"Arquivo salvo em Downloads/Tudio",Toast.LENGTH_LONG).show()}
+   }catch(e:Exception){
+    target?.let{contentResolver.delete(it,null,null)}
+    runOnUiThread{Toast.makeText(this,"Não foi possível salvar a exportação.",Toast.LENGTH_LONG).show()}
+   }finally{runOnUiThread{if(dialog.isShowing && Uri.parse(web.url.orEmpty()).host=="cortalizando-memes.vercel.app")web.evaluateJavascript("delete window.$id",null)}}
+  }.start()
  }
 
  private fun findVideo(html:String):String? {
