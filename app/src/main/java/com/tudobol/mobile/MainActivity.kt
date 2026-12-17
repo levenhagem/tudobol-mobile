@@ -689,7 +689,7 @@ class MainActivity: Activity() {
  private lateinit var destination: Spinner
  private fun chooseDestination(url:String){
   val h=Uri.parse(url).host.orEmpty().lowercase()
-  if(h=="instagram.com"||h.endsWith(".instagram.com")) destination.setSelection(1)
+  if(h=="instagram.com"||h.endsWith(".instagram.com")) destination.setSelection(0)
   if(h=="tiktok.com"||h.endsWith(".tiktok.com")) destination.setSelection(0)
  }
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
