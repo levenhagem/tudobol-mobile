@@ -15,7 +15,7 @@ import java.net.HttpURLConnection
 
 class MainActivity: Activity() {
  private var project = "Tudobol"
- private var bundledEditor = true
+ private var bundledEditor = false
  private var editorFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
  private lateinit var input: EditText
  private lateinit var status: TextView
@@ -61,19 +61,24 @@ class MainActivity: Activity() {
  destination=destinations
  add(output,destinations,12,48)
  val editorPrefs=getSharedPreferences("tudio_editor",MODE_PRIVATE)
- bundledEditor=editorPrefs.getBoolean("bundled",true)
+ bundledEditor=editorPrefs.getBoolean("bundled_v2",false)
  val localSwitch=CheckBox(this).apply{
   text="Editor integrado (experimental)"
   setTextColor(Color.WHITE)
   isChecked=bundledEditor
-  setOnCheckedChangeListener{_,checked->bundledEditor=checked;editorPrefs.edit().putBoolean("bundled",checked).apply()}
+  setOnCheckedChangeListener{_,checked->bundledEditor=checked;editorPrefs.edit().putBoolean("bundled_v2",checked).apply()}
  }
  add(output,localSwitch,8)
- add(output,label("Desmarque para usar a versão online original.",12f,muted),2)
+ add(output,label("O editor web é o padrão.",12f,muted),2)
  button(output,"Enviar ao editor",true){openEditor()}
  button(source,"Escolher vídeo da galeria"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="video/*"},734)}
  button(output,"Baixar na galeria"){save()}
- button(output,"Compartilhar vídeo"){val u=media;if(u==null||u.scheme!="content")status.text="Baixe o vídeo primeiro.";else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="video/mp4";putExtra(Intent.EXTRA_STREAM,u);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Compartilhar"))}
+ button(output,"Compartilhar vídeo"){
+  val source=media
+  if(source==null) status.text="Nenhum vídeo disponível."
+  else if(source.scheme=="content") shareMedia(source,"video/mp4")
+  else save(share=true)
+ }
  val reddit=card();add(root,reddit,14)
  add(reddit,label("Desastudio • Reddit",19f,Color.WHITE,true),0)
  val redditUrl=EditText(this).apply{hint="Link da publicação";setTextColor(Color.WHITE)};add(reddit,redditUrl)
@@ -781,6 +786,16 @@ class MainActivity: Activity() {
     return true
    }
   }
+  web.addJavascriptInterface(object {
+   @android.webkit.JavascriptInterface
+   fun transfer(url:String,name:String,share:Boolean){
+    if(!url.startsWith("blob:"+base) || url.length>=600)return
+    runOnUiThread{
+     if(dialog.isShowing && trustedEditor(Uri.parse(web.url.orEmpty())))
+      saveEditorBlob(web,url,name,dialog,share)
+    }
+   }
+  },"TudioAndroidFiles")
   web.setDownloadListener{url,_,disposition,mime,_->
    if(trustedEditor(Uri.parse(web.url.orEmpty())) && url.startsWith("blob:https://cortalizando-memes.vercel.app/") && url.length<600){
     saveEditorBlob(web,url,android.webkit.URLUtil.guessFileName(url,disposition,mime),dialog)
@@ -817,6 +832,35 @@ class MainActivity: Activity() {
     view.evaluateJavascript("""
      (async()=>{
       if(location.href!='$page')return;
+      document.addEventListener('click', event=>{
+        const link=event.target.closest?.('a[download]');
+        if(!link?.href.startsWith('blob:'+location.origin+'/'))return;
+        event.preventDefault();
+        TudioAndroidFiles.transfer(link.href,link.download,false);
+      },true);
+      const pendingShares=new Map();
+      window.tudioEditorShareResult=(url,ok)=>{
+        const finish=pendingShares.get(url);
+        if(finish)finish(ok);
+      };
+      Object.defineProperty(navigator,'canShare',{configurable:true,value: data=>data?.files?.length===1});
+      Object.defineProperty(navigator,'share',{configurable:true,value: async data=>{
+        const file=data?.files?.[0];
+        if(!file)throw new Error('Nenhum arquivo para compartilhar');
+        const url=URL.createObjectURL(file);
+        await new Promise((resolve,reject)=>{
+          const finish=ok=>{
+            clearTimeout(timer);
+            pendingShares.delete(url);
+            URL.revokeObjectURL(url);
+            if(ok)resolve();
+            else reject(new Error('Não foi possível preparar o compartilhamento.'));
+          };
+          const timer=setTimeout(()=>finish(false),180000);
+          pendingShares.set(url,finish);
+          TudioAndroidFiles.transfer(url,file.name,true);
+        });
+      }});
       const field=document.getElementById('file'),video=document.getElementById('v');
       const note=document.createElement('div');
       note.style.cssText='position:fixed;top:12px;left:5%;width:90%;z-index:99999;padding:12px;background:#202620;color:#c6ff00;border-radius:16px';
@@ -851,7 +895,7 @@ class MainActivity: Activity() {
 
  // WebView has no native blob download implementation. Copy only an
  // explicitly requested editor download into the Android Downloads folder.
- private fun saveEditorBlob(web:android.webkit.WebView,url:String,name:String,dialog:android.app.Dialog){
+ private fun saveEditorBlob(web:android.webkit.WebView,url:String,name:String,dialog:android.app.Dialog,share:Boolean=false){
   val id="tudioExport"+java.util.UUID.randomUUID().toString().replace("-","")
   fun js(script:String):String{
    val result=java.util.concurrent.CompletableFuture<String>()
@@ -861,6 +905,10 @@ class MainActivity: Activity() {
     else web.evaluateJavascript(script){result.complete(it)}
    }
    return result.get(10,java.util.concurrent.TimeUnit.SECONDS)
+  }
+  fun shareResult(ok:Boolean){
+   if(share && dialog.isShowing && Uri.parse(web.url.orEmpty()).host=="cortalizando-memes.vercel.app")
+    web.evaluateJavascript("window.tudioEditorShareResult?.("+org.json.JSONObject.quote(url)+","+ok+")",null)
   }
   Toast.makeText(this,"Salvando exportação…",Toast.LENGTH_SHORT).show()
   Thread{
@@ -900,10 +948,15 @@ class MainActivity: Activity() {
     }
     contentResolver.update(item,ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,0)},null,null)
     target=null
-    runOnUiThread{Toast.makeText(this,"Arquivo salvo em Downloads/Tudio",Toast.LENGTH_LONG).show()}
+    runOnUiThread{
+     if(share){
+      runCatching{shareMedia(item,kind)}.onSuccess{shareResult(true)}.onFailure{shareResult(false)}
+     }
+     else Toast.makeText(this,"Arquivo salvo em Downloads/Tudio",Toast.LENGTH_LONG).show()
+    }
    }catch(e:Exception){
     target?.let{contentResolver.delete(it,null,null)}
-    runOnUiThread{Toast.makeText(this,"Não foi possível salvar a exportação.",Toast.LENGTH_LONG).show()}
+    runOnUiThread{shareResult(false);Toast.makeText(this,"Não foi possível salvar a exportação.",Toast.LENGTH_LONG).show()}
    }finally{runOnUiThread{if(dialog.isShowing && Uri.parse(web.url.orEmpty()).host=="cortalizando-memes.vercel.app")web.evaluateJavascript("delete window.$id",null)}}
   }.start()
  }
@@ -916,5 +969,14 @@ class MainActivity: Activity() {
  for(match in keys.findAll(html)){val u=runCatching{org.json.JSONTokener(match.groupValues[1]).nextValue() as String}.getOrNull();if(u?.startsWith("https://")==true)return u}
  return null
  }
- private fun save(){val u=media?:run{status.text="Nenhum vídeo disponível.";return};status.text="Salvando…";Thread{var dest:Uri?=null;try{val values=ContentValues().apply{put(MediaStore.Video.Media.DISPLAY_NAME,"Tudobol_"+System.currentTimeMillis()+".mp4");put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Tudobol");put(MediaStore.Video.Media.IS_PENDING,1)};val target=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:error("Galeria indisponível");dest=target;val stream=if(u.scheme=="content"||u.scheme=="file")contentResolver.openInputStream(u) else URL(u.toString()).openConnection().apply{connectTimeout=15000;readTimeout=30000;mediaHeaders.forEach{(k,v)->setRequestProperty(k,v)}}.getInputStream();requireNotNull(stream).use{src->requireNotNull(contentResolver.openOutputStream(target)).use{src.copyTo(it)}};contentResolver.update(target,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null);runOnUiThread{media=target;status.text="Salvo na galeria."}}catch(e:Exception){dest?.let{contentResolver.delete(it,null,null)};runOnUiThread{status.text="Erro ao salvar: "+e.message}}}.start()}
+ private fun shareMedia(uri:Uri, mime:String){
+  val send=Intent(Intent.ACTION_SEND).apply{
+   type=mime
+   putExtra(Intent.EXTRA_STREAM,uri)
+   clipData=android.content.ClipData.newUri(contentResolver,"Tudio",uri)
+   addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  }
+  startActivity(Intent.createChooser(send,"Compartilhar"))
+ }
+ private fun save(share:Boolean=false){val u=media?:run{status.text="Nenhum vídeo disponível.";return};status.text="Salvando…";Thread{var dest:Uri?=null;try{val values=ContentValues().apply{put(MediaStore.Video.Media.DISPLAY_NAME,"Tudobol_"+System.currentTimeMillis()+".mp4");put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Tudobol");put(MediaStore.Video.Media.IS_PENDING,1)};val target=contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values)?:error("Galeria indisponível");dest=target;val stream=if(u.scheme=="content"||u.scheme=="file")contentResolver.openInputStream(u) else URL(u.toString()).openConnection().apply{connectTimeout=15000;readTimeout=30000;mediaHeaders.forEach{(k,v)->setRequestProperty(k,v)}}.getInputStream();requireNotNull(stream).use{src->requireNotNull(contentResolver.openOutputStream(target)).use{src.copyTo(it)}};contentResolver.update(target,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null);runOnUiThread{media=target;status.text="Salvo na galeria.";if(share)shareMedia(target,"video/mp4")}}catch(e:Exception){dest?.let{contentResolver.delete(it,null,null)};runOnUiThread{status.text="Erro ao salvar: "+e.message}}}.start()}
 }
