@@ -719,6 +719,7 @@ class MainActivity: Activity() {
    "/memes/index.html" to Pair("memes/index.html","text/html"),
    "/shared-header.css" to Pair("shared-header.css","text/css"),
    "/export.js" to Pair("export.js","application/javascript"),
+   "/mlabs.js" to Pair("mlabs.js","application/javascript"),
    "/mediabunny.min.mjs" to Pair("mediabunny.min.mjs","application/javascript")
   )
   val dialog=android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar)
@@ -753,6 +754,8 @@ class MainActivity: Activity() {
      override fun shouldOverrideUrlLoading(view:android.webkit.WebView,request:android.webkit.WebResourceRequest):Boolean{
       val u=request.url
       if(trustedEditor(u))return false
+      if(u.scheme=="https" && u.userInfo==null && u.port in listOf(-1,443) &&
+         u.host in setOf("mcp.mlabs.io","appsocial.mlabs.io","accounts.mlabs.io")) return false
       if(request.isForMainFrame && request.hasGesture() && u.scheme=="https")runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}
       return true
      }

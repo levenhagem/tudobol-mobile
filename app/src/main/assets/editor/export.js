@@ -1,11 +1,13 @@
 // Decode independently of playback so a slow preview cannot skip output frames.
 window.encodeFrames = async function (clips, total) {
+  const fps = window.novelaFps?.() || 0;
   const M = await import("/mediabunny.min.mjs");
   const input = new M.Input({
     source: new M.BlobSource(await (await fetch(v.currentSrc)).blob()),
     formats: M.ALL_FORMATS,
   });
   let output;
+  window.encodingFrames = true;
   try {
     const track = await input.getPrimaryVideoTrack(),
       audio = await input.getPrimaryAudioTrack();
@@ -16,9 +18,14 @@ window.encodeFrames = async function (clips, total) {
       target,
       format: new M.Mp4OutputFormat({ fastStart: "in-memory" }),
     });
+    let bitrate = 32000000;
+    if (window.novelaBitrate) {
+      const stats = await track.computePacketStats(90).catch(() => null);
+      bitrate = window.novelaBitrate(fps || stats?.averagePacketRate || 30);
+    }
     const video = new M.CanvasSource(c, {
       codec: "avc",
-      bitrate: 32000000,
+      bitrate,
       keyFrameInterval: 2,
     });
     output.addVideoTrack(video);
@@ -78,6 +85,22 @@ window.encodeFrames = async function (clips, total) {
         const t = Math.max(start, frame.timestamp),
           dur = Math.min(end, frame.timestamp + frame.duration) - t;
         if (dur <= 0) continue;
+        // Use a single output clock across cuts. The original path keeps VFR timestamps.
+        if (fps) {
+          const until = offset + t - start + dur;
+          const limit = Math.max(1, Math.round(total * fps));
+          while (count < limit && count / fps < until - 1e-6) {
+            if (abort) return;
+            const time = count / fps;
+            window.exportTime = clip.start + Math.max(0, time - offset);
+            window.exportFrame = frame.canvas;
+            draw();
+            await video.add(time, count + 1 === limit ? total - time : 1 / fps);
+            count++;
+            $("progress").value = count / limit;
+          }
+          continue;
+        }
         window.exportTime = t - origin;
         window.exportFrame = frame.canvas;
         draw();
@@ -149,32 +172,9 @@ window.encodeFrames = async function (clips, total) {
     $("progress").value = 1;
     return new Blob([target.buffer], { type: "video/mp4" });
   } finally {
+    window.encodingFrames = false;
     window.exportTime = window.exportFrame = null;
     input.dispose();
     if (output?.state === "started") await output.cancel();
   }
 };
-
-;(()=> {
- const original = window.encodeFrames;
- if(typeof original !== 'function') return;
- window.encodeFrames = async function(...args) {
-   const start = performance.now();
-   try {
-     const blob = await original.apply(this,args);
-     if (blob?.size) {
-       let metric = document.getElementById('localRenderMetric');
-       if (!metric) {
-         metric=document.createElement('small');
-         metric.id='localRenderMetric';
-         metric.style.cssText='display:block;padding:8px;color:#c6ff00;text-align:center';
-         document.getElementById('progress')?.after(metric);
-       }
-       metric.textContent='Renderização quadro a quadro: '+((performance.now()-start)/1000).toFixed(1)+' s';
-     }
-     return blob;
-   } catch(error) {
-     throw error;
-   }
- };
-})();
